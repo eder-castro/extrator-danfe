@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entrar · Extrator de Notas</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="pagina-login">
+  <main class="cartao-login">
+    <div class="logo">📄</div>
+    <h1>Extrator de Notas Fiscais</h1>
+    <p class="sub">Transforme XMLs e PDFs de notas em uma planilha Excel, sem digitar nada.</p>
+
+    {% if erro %}<div class="alerta erro">{{ erro }}</div>{% endif %}
+
+    {% if microsoft %}
+    <a class="botao-ms" href="/auth/microsoft">
+      <svg width="20" height="20" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+      Entrar com conta Microsoft
+    </a>
+    <p class="dica">Use o mesmo e-mail e senha do seu Outlook / Teams da empresa.</p>
+    {% elif not dev_login %}
+    <div class="alerta erro">O login com Microsoft ainda não foi configurado. Avise o responsável pelo sistema.</div>
+    {% endif %}
+
+    {% if dev_login %}
+    <form class="form-dev" method="post" action="/auth/dev">
+      <p class="aviso-dev">⚠️ Modo de teste (sem Microsoft)</p>
+      <input name="nome" placeholder="Seu nome" required>
+      <input name="email" type="email" placeholder="seu@email.com" required>
+      <button type="submit" class="botao">Entrar (teste)</button>
+    </form>
+    {% endif %}
+  </main>
+</body>
+</html>

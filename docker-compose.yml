@@ -1,0 +1,13 @@
+services:
+  extrator:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////data/extrator.db
+    volumes:
+      - dados:/data
+    restart: unless-stopped
+volumes:
+  dados:

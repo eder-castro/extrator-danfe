@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Extrator de Notas Fiscais</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">📄 Extrator de Notas Fiscais</div>
+    <nav class="abas" role="tablist">
+      <button class="aba ativa" data-aba="enviar">Enviar notas</button>
+      <button class="aba" data-aba="historico">Meus envios</button>
+      <button class="aba" data-aba="exportar">Planilha por período</button>
+    </nav>
+    <div class="usuario"><span id="nome-usuario"></span> · <a href="/logout">Sair</a></div>
+  </header>
+
+  <main>
+    <!-- ============ ENVIAR ============ -->
+    <section id="aba-enviar" class="painel">
+      <ol class="passos">
+        <li><b>1</b> Arraste as notas (ou a pasta inteira)</li>
+        <li><b>2</b> Aguarde a leitura</li>
+        <li><b>3</b> Baixe a planilha Excel</li>
+      </ol>
+
+      <div id="zona" class="zona" tabindex="0">
+        <div class="zona-icone">⬇️</div>
+        <p class="zona-titulo">Arraste aqui seus arquivos ou pastas</p>
+        <p class="zona-sub">Aceita <b>XML</b> e <b>PDF (DANFE)</b> de notas fiscais — e também arquivos <b>.zip</b></p>
+        <div class="zona-botoes">
+          <label class="botao">📁 Escolher pasta
+            <input id="input-pasta" type="file" webkitdirectory directory multiple hidden>
+          </label>
+          <label class="botao secundario">📎 Escolher arquivos
+            <input id="input-arquivos" type="file" multiple accept=".xml,.pdf,.zip" hidden>
+          </label>
+        </div>
+      </div>
+
+      <div id="progresso" class="progresso" hidden>
+        <div class="progresso-cab">
+          <h2 id="titulo-progresso">Lendo suas notas…</h2>
+          <button id="btn-novo" class="botao secundario" hidden>➕ Enviar mais notas</button>
+        </div>
+        <div class="barra"><div id="barra-preench" class="barra-preench"></div></div>
+        <p id="texto-progresso" class="texto-progresso"></p>
+
+        <div class="cartoes">
+          <div class="cartao ok"><span id="c-ok">0</span><small>Notas lidas</small></div>
+          <div class="cartao dup"><span id="c-dup">0</span><small>Já existiam</small></div>
+          <div class="cartao erro"><span id="c-erro">0</span><small>Com problema</small></div>
+          <div class="cartao esp"><span id="c-esp">0</span><small>Aguardando</small></div>
+        </div>
+
+        <div class="acao-download">
+          <button id="btn-excel" class="botao grande" disabled>⬇️ Baixar planilha Excel</button>
+          <p id="dica-excel" class="dica">O botão libera quando a leitura terminar.</p>
+        </div>
+
+        <div class="filtros">
+          <button class="filtro ativo" data-filtro="todos">Todos</button>
+          <button class="filtro" data-filtro="problemas">Só os com problema</button>
+        </div>
+        <ul id="lista" class="lista"></ul>
+        <p id="lista-mais" class="dica" hidden></p>
+      </div>
+    </section>
+
+    <!-- ============ HISTÓRICO ============ -->
+    <section id="aba-historico" class="painel" hidden>
+      <h2>Meus envios</h2>
+      <p class="dica">Baixe de novo a planilha de qualquer envio que você já fez.</p>
+      <table class="tabela">
+        <thead><tr><th>Envio</th><th>Data</th><th>Lidas</th><th>Já existiam</th><th>Problemas</th><th></th></tr></thead>
+        <tbody id="tabela-historico"></tbody>
+      </table>
+    </section>
+
+    <!-- ============ EXPORTAR ============ -->
+    <section id="aba-exportar" class="painel" hidden>
+      <h2>Planilha por período</h2>
+      <p class="dica">Gera uma planilha com <b>todas</b> as notas já importadas (por qualquer pessoa), pela data de emissão.</p>
+      <form id="form-exportar" class="form-periodo">
+        <label>De <input type="date" id="data-inicio" required></label>
+        <label>Até <input type="date" id="data-fim" required></label>
+        <button class="botao grande" type="submit">⬇️ Baixar planilha</button>
+      </form>
+      <p id="estatisticas" class="dica"></p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

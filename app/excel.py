@@ -1,0 +1,213 @@
+"""Geração da planilha Excel."""
+from __future__ import annotations
+
+import io
+from datetime import datetime
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from .parsers.common import formatar_cnpj_cpf
+
+MOEDA = '"R$" #,##0.00'
+QTD = "#,##0.0000"
+PCT = '0.00"%"'
+DATA = "DD/MM/YYYY"
+DATAHORA = "DD/MM/YYYY HH:MM"
+
+COR_CAB = PatternFill("solid", fgColor="1F4E78")
+FONTE_CAB = Font(bold=True, color="FFFFFF")
+
+
+def _dt(v):
+    if not v:
+        return None
+    if isinstance(v, datetime):
+        return v
+    try:
+        return datetime.fromisoformat(v)
+    except ValueError:
+        return None
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+# (título, função que extrai o valor, formato, largura)
+COLS_NOTAS = [
+    ("Chave de acesso", lambda n, d: n["chave"], "@", 47),
+    ("Número", lambda n, d: int(d["numero"]) if str(d.get("numero", "")).isdigit() else d.get("numero"), "0", 10),
+    ("Série", lambda n, d: d.get("serie"), None, 6),
+    ("Modelo", lambda n, d: d.get("modelo"), None, 7),
+    ("Data emissão", lambda n, d: _dt(d.get("data_emissao")), DATA, 12),
+    ("Data saída/entrada", lambda n, d: _dt(d.get("data_saida_entrada")), DATA, 12),
+    ("Natureza da operação", lambda n, d: d.get("natureza_operacao"), None, 30),
+    ("Tipo", lambda n, d: d.get("tipo_operacao"), None, 9),
+    ("CNPJ/CPF emitente", lambda n, d: formatar_cnpj_cpf(d["emitente"].get("cnpj_cpf", "")), None, 20),
+    ("Emitente (fornecedor)", lambda n, d: d["emitente"].get("nome"), None, 38),
+    ("Nome fantasia", lambda n, d: d["emitente"].get("fantasia"), None, 22),
+    ("IE emitente", lambda n, d: d["emitente"].get("ie"), "@", 15),
+    ("Município emitente", lambda n, d: d["emitente"].get("municipio"), None, 18),
+    ("UF emitente", lambda n, d: d["emitente"].get("uf"), None, 5),
+    ("CNPJ/CPF destinatário", lambda n, d: formatar_cnpj_cpf(d["destinatario"].get("cnpj_cpf", "")), None, 20),
+    ("Destinatário", lambda n, d: d["destinatario"].get("nome"), None, 34),
+    ("UF destinatário", lambda n, d: d["destinatario"].get("uf"), None, 5),
+    ("Qtd. itens", lambda n, d: len(d.get("itens") or []), "0", 8),
+    ("Valor produtos", lambda n, d: _num(d["totais"].get("valor_produtos")), MOEDA, 14),
+    ("Frete", lambda n, d: _num(d["totais"].get("valor_frete")), MOEDA, 12),
+    ("Seguro", lambda n, d: _num(d["totais"].get("valor_seguro")), MOEDA, 12),
+    ("Desconto", lambda n, d: _num(d["totais"].get("valor_desconto")), MOEDA, 12),
+    ("Outras despesas", lambda n, d: _num(d["totais"].get("valor_outros")), MOEDA, 12),
+    ("Base ICMS", lambda n, d: _num(d["totais"].get("base_icms")), MOEDA, 14),
+    ("Valor ICMS", lambda n, d: _num(d["totais"].get("valor_icms")), MOEDA, 12),
+    ("Base ICMS ST", lambda n, d: _num(d["totais"].get("base_icms_st")), MOEDA, 12),
+    ("Valor ICMS ST", lambda n, d: _num(d["totais"].get("valor_icms_st")), MOEDA, 12),
+    ("Valor IPI", lambda n, d: _num(d["totais"].get("valor_ipi")), MOEDA, 12),
+    ("Valor PIS", lambda n, d: _num(d["totais"].get("valor_pis")), MOEDA, 12),
+    ("Valor COFINS", lambda n, d: _num(d["totais"].get("valor_cofins")), MOEDA, 12),
+    ("VALOR TOTAL DA NOTA", lambda n, d: _num(d["totais"].get("valor_total")), MOEDA, 16),
+    ("Modalidade frete", lambda n, d: (d.get("transporte") or {}).get("modalidade_frete"), None, 18),
+    ("Transportadora", lambda n, d: (d.get("transporte") or {}).get("transportadora_nome"), None, 26),
+    ("Peso bruto (kg)", lambda n, d: _num((d.get("transporte") or {}).get("peso_bruto")), "#,##0.000", 11),
+    ("Pedido de compra", lambda n, d: d.get("pedido_compra"), None, 14),
+    ("Protocolo", lambda n, d: d.get("protocolo"), "@", 17),
+    ("Situação SEFAZ", lambda n, d: d.get("situacao"), None, 28),
+    ("Informações complementares", lambda n, d: d.get("info_complementar"), None, 50),
+    ("Lido de", lambda n, d: n["origem"], None, 8),
+    ("Avisos", lambda n, d: " ".join(d.get("avisos") or []), None, 50),
+    ("Importado por", lambda n, d: n["importado_por"], None, 22),
+    ("Importado em", lambda n, d: n["importado_em"], DATAHORA, 16),
+]
+
+COLS_ITENS = [
+    ("Chave de acesso", lambda n, d, i: n["chave"], "@", 47),
+    ("Nº nota", lambda n, d, i: int(d["numero"]) if str(d.get("numero", "")).isdigit() else d.get("numero"), "0", 9),
+    ("Data emissão", lambda n, d, i: _dt(d.get("data_emissao")), DATA, 12),
+    ("CNPJ emitente", lambda n, d, i: formatar_cnpj_cpf(d["emitente"].get("cnpj_cpf", "")), None, 20),
+    ("Emitente (fornecedor)", lambda n, d, i: d["emitente"].get("nome"), None, 34),
+    ("Item", lambda n, d, i: i.get("n_item"), "0", 6),
+    ("Código produto", lambda n, d, i: i.get("codigo"), "@", 16),
+    ("Descrição", lambda n, d, i: i.get("descricao"), None, 50),
+    ("NCM", lambda n, d, i: i.get("ncm"), "@", 11),
+    ("CEST", lambda n, d, i: i.get("cest"), "@", 9),
+    ("CFOP", lambda n, d, i: i.get("cfop"), "@", 7),
+    ("Unidade", lambda n, d, i: i.get("unidade"), None, 8),
+    ("Quantidade", lambda n, d, i: _num(i.get("quantidade")), QTD, 12),
+    ("Valor unitário", lambda n, d, i: _num(i.get("valor_unitario")), '"R$" #,##0.0000', 14),
+    ("Valor total", lambda n, d, i: _num(i.get("valor_total")), MOEDA, 14),
+    ("Desconto", lambda n, d, i: _num(i.get("valor_desconto")), MOEDA, 11),
+    ("Frete", lambda n, d, i: _num(i.get("valor_frete")), MOEDA, 11),
+    ("EAN/GTIN", lambda n, d, i: i.get("ean"), "@", 15),
+    ("Origem", lambda n, d, i: i.get("icms_origem"), None, 7),
+    ("CST/CSOSN ICMS", lambda n, d, i: i.get("icms_cst") or i.get("cst"), "@", 9),
+    ("Base ICMS", lambda n, d, i: _num(i.get("icms_base")), MOEDA, 12),
+    ("Alíq. ICMS", lambda n, d, i: _num(i.get("icms_aliquota")), PCT, 9),
+    ("Valor ICMS", lambda n, d, i: _num(i.get("icms_valor")), MOEDA, 11),
+    ("Valor ICMS ST", lambda n, d, i: _num(i.get("icms_st_valor")), MOEDA, 11),
+    ("Alíq. IPI", lambda n, d, i: _num(i.get("ipi_aliquota")), PCT, 8),
+    ("Valor IPI", lambda n, d, i: _num(i.get("ipi_valor")), MOEDA, 11),
+    ("Valor PIS", lambda n, d, i: _num(i.get("pis_valor")), MOEDA, 10),
+    ("Valor COFINS", lambda n, d, i: _num(i.get("cofins_valor")), MOEDA, 10),
+    ("Pedido", lambda n, d, i: i.get("pedido"), "@", 12),
+    ("Info. adicional produto", lambda n, d, i: i.get("info_adicional"), None, 30),
+    ("Lido de", lambda n, d, i: n["origem"], None, 8),
+]
+
+
+def _cabecalho(ws, colunas) -> None:
+    for c, col in enumerate(colunas, 1):
+        cel = ws.cell(row=1, column=c, value=col[0])
+        cel.fill = COR_CAB
+        cel.font = FONTE_CAB
+        cel.alignment = Alignment(vertical="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(c)].width = col[3]
+    ws.row_dimensions[1].height = 32
+    ws.freeze_panes = "A2"
+
+
+def _finalizar_aba(ws, ncols: int, nlinhas: int) -> None:
+    ws.auto_filter.ref = f"A1:{get_column_letter(ncols)}{max(nlinhas, 1)}"
+
+
+def _escrever(ws, linha: int, valores: list, colunas) -> None:
+    for c, (v, col) in enumerate(zip(valores, colunas), 1):
+        if isinstance(v, str):
+            v = v.replace("\x00", "")[:32000]
+        cel = ws.cell(row=linha, column=c, value=v if v != "" else None)
+        if col[2]:
+            cel.number_format = col[2]
+
+
+def gerar_planilha(notas: list[dict], ocorrencias: list[dict] | None = None) -> bytes:
+    """``notas``: dicts com chave, origem, importado_por, importado_em, dados(dict).
+
+    ``ocorrencias``: dicts com arquivo, status, mensagem.
+    """
+    wb = Workbook()
+    ws_n = wb.active
+    ws_n.title = "Notas"
+    _cabecalho(ws_n, COLS_NOTAS)
+
+    ws_i = wb.create_sheet("Itens")
+    _cabecalho(ws_i, COLS_ITENS)
+
+    ws_d = wb.create_sheet("Duplicatas (cobrança)")
+    cols_dup = [
+        ("Chave de acesso", None, "@", 47),
+        ("Nº nota", None, None, 9),
+        ("Emitente", None, None, 34),
+        ("Nº duplicata", None, "@", 12),
+        ("Vencimento", None, DATA, 12),
+        ("Valor", None, MOEDA, 14),
+    ]
+    _cabecalho(ws_d, cols_dup)
+
+    li_n = li_i = li_d = 1
+    notas = sorted(notas, key=lambda n: (n["dados"].get("data_emissao") or "", n["chave"]))
+    for n in notas:
+        d = n["dados"]
+        d.setdefault("emitente", {})
+        d.setdefault("destinatario", {})
+        d.setdefault("totais", {})
+        li_n += 1
+        _escrever(ws_n, li_n, [f(n, d) for _, f, *_ in COLS_NOTAS], COLS_NOTAS)
+        for item in d.get("itens") or []:
+            li_i += 1
+            _escrever(ws_i, li_i, [f(n, d, item) for _, f, *_ in COLS_ITENS], COLS_ITENS)
+        for dup in d.get("duplicatas") or []:
+            li_d += 1
+            _escrever(
+                ws_d,
+                li_d,
+                [n["chave"], d.get("numero"), d["emitente"].get("nome"), dup.get("numero"),
+                 _dt(dup.get("vencimento")), _num(dup.get("valor"))],
+                cols_dup,
+            )
+
+    # Linha de total na aba Notas
+    if li_n > 1:
+        idx_total = next(i for i, c in enumerate(COLS_NOTAS, 1) if c[0] == "VALOR TOTAL DA NOTA")
+        letra = get_column_letter(idx_total)
+        ws_n.cell(row=li_n + 2, column=idx_total - 1, value="TOTAL").font = Font(bold=True)
+        cel = ws_n.cell(row=li_n + 2, column=idx_total, value=f"=SUBTOTAL(9,{letra}2:{letra}{li_n})")
+        cel.number_format = MOEDA
+        cel.font = Font(bold=True)
+
+    _finalizar_aba(ws_n, len(COLS_NOTAS), li_n)
+    _finalizar_aba(ws_i, len(COLS_ITENS), li_i)
+    _finalizar_aba(ws_d, len(cols_dup), li_d)
+
+    if ocorrencias is not None:
+        ws_o = wb.create_sheet("Ocorrências")
+        cols_o = [("Arquivo", None, None, 50), ("Resultado", None, None, 14), ("Detalhes", None, None, 110)]
+        _cabecalho(ws_o, cols_o)
+        for li, o in enumerate(ocorrencias, 2):
+            _escrever(ws_o, li, [o["arquivo"], o["status"], o["mensagem"]], cols_o)
+            ws_o.cell(row=li, column=3).alignment = Alignment(wrap_text=True, vertical="top")
+        _finalizar_aba(ws_o, len(cols_o), len(ocorrencias) + 1)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
