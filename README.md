@@ -63,16 +63,10 @@ Testes automatizados: `pytest`
 
 Nenhuma permissão extra de API é necessária (só o login: `openid`, `profile`).
 
-## Colocar no ar (Docker)
+## Colocar no ar
 
-```bash
-cp .env.example .env    # preencha
-docker compose up -d --build
-```
-
-Os dados (banco SQLite) ficam no volume `dados`. Coloque um proxy com HTTPS na frente
-(Caddy, Nginx, Azure App Service, Cloudflare Tunnel…). O login Microsoft exige HTTPS
-fora do `localhost`.
+Passo a passo para **Oracle Cloud (grátis)** ou **Google Cloud** em [DEPLOY.md](DEPLOY.md):
+VM + Docker + HTTPS automático (Caddy), com scripts de instalação, atualização e backup.
 
 Para mais de uma instância do servidor, use PostgreSQL em `DATABASE_URL`
 (e adicione `psycopg[binary]` ao `requirements.txt`). A chave única e o optimistic lock

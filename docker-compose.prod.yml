@@ -1,0 +1,30 @@
+# Produção: app + Caddy (HTTPS automático com Let's Encrypt)
+# Uso: docker compose -f docker-compose.prod.yml up -d --build
+services:
+  extrator:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////data/extrator.db
+    volumes:
+      - dados:/data
+    restart: unless-stopped
+    # sem "ports": só o Caddy acessa o app
+
+  caddy:
+    image: caddy:2.10-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO:?defina DOMINIO no arquivo .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data
+    depends_on:
+      - extrator
+    restart: unless-stopped
+
+volumes:
+  dados:
+  caddy_dados:
