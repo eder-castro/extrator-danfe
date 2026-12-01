@@ -26,6 +26,26 @@
         <li><b>3</b> Baixe a planilha Excel</li>
       </ol>
 
+      <div id="cartao-onedrive" class="onedrive" hidden>
+        <div class="onedrive-cab">
+          <div>
+            <div class="onedrive-titulo">☁️ Notas do OneDrive</div>
+            <div class="onedrive-pasta">Pasta: <b id="od-pasta"></b></div>
+          </div>
+          <div class="onedrive-acoes">
+            <button id="btn-sync" class="botao grande">🔄 Ler notas novas</button>
+            <a id="btn-conectar" class="botao" href="/onedrive/conectar" hidden>🔗 Conectar OneDrive</a>
+          </div>
+        </div>
+        <ul class="onedrive-status">
+          <li id="od-conexao"></li>
+          <li id="od-ultima"></li>
+          <li id="od-planilha"></li>
+        </ul>
+      </div>
+
+      <p class="separador"><span>ou arraste arquivos do seu computador</span></p>
+
       <div id="zona" class="zona" tabindex="0">
         <div class="zona-icone">⬇️</div>
         <p class="zona-titulo">Arraste aqui seus arquivos ou pastas</p>

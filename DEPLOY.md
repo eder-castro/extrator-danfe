@@ -49,14 +49,16 @@ domínio próprio, aponte um registro DNS tipo A para o IP e passe o domínio co
 > permissão de leitura **só nesse repositório**. Como o `instalar.sh` está no repositório privado,
 > baixe-o com: `curl -fsSLO -H "Authorization: token SEU_TOKEN" https://raw.githubusercontent.com/...`
 
-### 4. Login Microsoft
-Siga a seção "Configurar o login com conta Microsoft" do [README](README.md), usando como URI de
-redirecionamento o endereço que o script mostrou + `/auth/callback`. Depois:
+### 4. Login (Microsoft e Google) e OneDrive
+Siga as seções "Configurar o login Microsoft" e "Configurar o login Google" do [README](README.md),
+usando as URIs de redirecionamento que o script mostrou. Depois:
 ```bash
-nano /opt/extrator/.env      # preencha AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID
+nano /opt/extrator/.env      # ADMIN_EMAILS, ALLOWED_EMAILS, AZURE_* e GOOGLE_*
 cd /opt/extrator && sudo docker compose -f docker-compose.prod.yml up -d --build
 ```
 Na primeira vez, o Caddy leva cerca de 1 minuto para emitir o certificado HTTPS.
+
+Por fim, entre no sistema com o e-mail de administrador e clique em **Conectar OneDrive**.
 
 ---
 
@@ -75,7 +77,7 @@ Na primeira vez, o Caddy leva cerca de 1 minuto para emitir o certificado HTTPS.
    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
    sed -i 's/^MAX_WORKERS=.*/MAX_WORKERS=2/' /opt/extrator/.env
    ```
-5. Continue no passo 4 da Oracle (login Microsoft).
+5. Continue no passo 4 da Oracle (login e OneDrive).
 
 ---
 

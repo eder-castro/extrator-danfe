@@ -467,6 +467,100 @@ $("#form-exportar").addEventListener("submit", (e) => {
   baixar(`/api/exportar?${p}`);
 });
 
+/* ===================== OneDrive ===================== */
+const fmtDataHora = (iso) =>
+  iso ? new Date(iso.endsWith("Z") ? iso : iso + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+
+function linha(id, texto, classe = "") {
+  const li = $(id);
+  li.className = classe;
+  li.replaceChildren();
+  if (typeof texto === "string") li.textContent = texto;
+  else if (texto) li.append(...texto);
+}
+
+async function carregarOneDrive() {
+  let st;
+  try { st = await (await api("/api/onedrive/status")).json(); } catch (_) { return; }
+  const cartao = $("#cartao-onedrive");
+  if (!st.configurado) { cartao.hidden = true; return; }
+  cartao.hidden = false;
+  $("#od-pasta").textContent = st.pasta;
+  $("#btn-sync").hidden = !st.conectado;
+  $("#btn-conectar").hidden = st.conectado || !st.admin;
+
+  if (!st.conectado) {
+    linha("#od-conexao", st.admin
+      ? "O OneDrive ainda não está conectado. Clique em “Conectar OneDrive” e entre com a conta dona da pasta Rede Lotus."
+      : "O OneDrive ainda não foi conectado. Avise o administrador.", "alerta-txt");
+    linha("#od-ultima", "");
+    linha("#od-planilha", "");
+    return;
+  }
+
+  const partes = [`✅ Conectado à conta ${st.conta}.`];
+  if (st.admin) {
+    const b = document.createElement("button");
+    b.className = "link";
+    b.textContent = "Trocar conta";
+    b.onclick = () => (location.href = "/onedrive/conectar");
+    partes.push(" ", b);
+  }
+  linha("#od-conexao", partes.map((p) => (typeof p === "string" ? document.createTextNode(p) : p)), "ok");
+
+  let ultima = st.sync_ultima ? `Última leitura da pasta: ${fmtDataHora(st.sync_ultima)}.` : "A pasta ainda não foi lida.";
+  if (st.sync_auto_minutos > 0) ultima += ` Leitura automática a cada ${st.sync_auto_minutos} min.`;
+  linha("#od-ultima", ultima);
+
+  const nome = st.planilha_caminho.split("/").pop();
+  const link = () => {
+    if (!st.planilha_url) return document.createTextNode(nome);
+    const a = document.createElement("a");
+    a.href = st.planilha_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = nome;
+    return a;
+  };
+  const t = (x) => document.createTextNode(x);
+  if (st.planilha_status === "pendente") {
+    linha("#od-planilha", [t("⏳ Atualizando a planilha "), link(), t(" no OneDrive…")]);
+  } else if (st.planilha_status === "em_uso" || st.planilha_status === "erro") {
+    linha("#od-planilha", [t("⚠️ Planilha "), link(), t(": " + st.planilha_msg)],
+      st.planilha_status === "erro" ? "erro-txt" : "alerta-txt");
+  } else if (st.planilha_atualizada_em) {
+    linha("#od-planilha", [t("📊 Planilha "), link(), t(` atualizada em ${fmtDataHora(st.planilha_atualizada_em)} (${st.planilha_notas} notas).`)]);
+  } else {
+    linha("#od-planilha", "");
+  }
+}
+
+$("#btn-sync").addEventListener("click", async () => {
+  if (estado.enviando || pendentes() > 0) return toast("Aguarde terminar a leitura atual.");
+  const b = $("#btn-sync");
+  b.disabled = true;
+  b.textContent = "🔎 Procurando notas novas…";
+  try {
+    const r = await api("/api/onedrive/sincronizar", { method: "POST" });
+    const d = await r.json();
+    if (!d.novos) {
+      toast(`Nenhuma nota nova na pasta (${d.total_na_pasta} arquivo(s) já lidos).`);
+    } else {
+      reiniciarEstado(d.lote_id);
+      estado.totalParaEnviar = d.novos;
+      estado.enviados = d.novos;
+      $("#progresso").hidden = false;
+      $("#btn-novo").hidden = true;
+      toast(`${d.novos} nota(s) nova(s) encontrada(s). Lendo…`);
+      consultar();
+    }
+    if (d.grandes_demais) toast(`${d.grandes_demais} arquivo(s) foram ignorados por serem grandes demais.`, true);
+  } catch (e) {
+    if (e.message !== "sessao") toast(e.message, true, 8000);
+  } finally {
+    b.disabled = false;
+    b.textContent = "🔄 Ler notas novas";
+    carregarOneDrive();
+  }
+});
+
 /* ===================== início ===================== */
 (async function () {
   try {
@@ -474,4 +568,10 @@ $("#form-exportar").addEventListener("submit", (e) => {
     CSRF = me.csrf;
     $("#nome-usuario").textContent = me.nome;
   } catch (_) {}
+  const q = new URLSearchParams(location.search);
+  if (q.get("onedrive_ok")) toast(q.get("onedrive_ok"));
+  if (q.get("onedrive_erro")) toast(q.get("onedrive_erro"), true, 10000);
+  if (q.toString()) history.replaceState(null, "", "/");
+  carregarOneDrive();
+  setInterval(carregarOneDrive, 10000);
 })();

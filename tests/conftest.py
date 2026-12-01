@@ -11,4 +11,6 @@ os.environ["DEV_LOGIN"] = "true"
 os.environ["MAX_WORKERS"] = "4"
 os.environ["AZURE_CLIENT_ID"] = ""
 os.environ["AZURE_CLIENT_SECRET"] = ""
+os.environ["ADMIN_EMAILS"] = "admin@empresa.com"
+os.environ["PLANILHA_INTERVALO"] = "3600"  # nos testes o ciclo é chamado manualmente
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

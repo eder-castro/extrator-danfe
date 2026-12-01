@@ -8,3 +8,6 @@ pdfplumber==0.11.11
 lxml==6.2.1
 python-multipart==0.0.34
 Jinja2==3.1.6
+httpx==0.29.0
+PyJWT[crypto]==2.15.1
+cryptography==50.0.2

@@ -30,7 +30,8 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 
 from .config import settings
-from .db import Arquivo, ArquivoNota, Nota, SessionLocal, Usuario, agora
+from . import onedrive, planilha
+from .db import Arquivo, ArquivoNota, ArquivoRemoto, Nota, SessionLocal, Usuario, agora
 from .parsers.common import ErroLeitura, NaoEhNota
 from .parsers.danfe_pdf import ler_pdf
 from .parsers.nfe_xml import ler_xml
@@ -167,19 +168,50 @@ def _finalizar(aid: int, status: str, mensagem: str, vinculos: list[tuple[int, s
                 raise
 
 
+def _esquecer_remoto(remoto_id: int | None) -> None:
+    """Falha ao baixar do OneDrive: limpa o cTag para a próxima leitura tentar de novo."""
+    if remoto_id:
+        with SessionLocal() as s:
+            r = s.get(ArquivoRemoto, remoto_id)
+            if r:
+                r.ctag = ""
+                s.commit()
+
+
+def _obter_conteudo(arq: Arquivo) -> bytes:
+    if arq.origem == "onedrive":
+        with SessionLocal() as s:
+            r = s.get(ArquivoRemoto, arq.remoto_id)
+        return onedrive.Graph().baixar(r.drive_id, r.item_id, settings.max_file_mb * 1024 * 1024)
+    return Path(arq.caminho).read_bytes()
+
+
+def _tipo_real(conteudo: bytes, tipo_pela_extensao: str) -> str:
+    """Decide pelo conteúdo (um XML salvo com nome .pdf, ou vice-versa, ainda funciona)."""
+    inicio = conteudo[:1024].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if inicio.startswith(b"%PDF"):
+        return "pdf"
+    if inicio.startswith(b"<"):
+        return "xml"
+    return tipo_pela_extensao
+
+
 def processar_arquivo(aid: int) -> None:
     arq = _reservar(aid)
     if arq is None:
         return
-    caminho = Path(arq.caminho)
     try:
-        conteudo = caminho.read_bytes()
-        notas = [ler_xml(conteudo)] if arq.tipo == "xml" else ler_pdf(conteudo)
+        conteudo = _obter_conteudo(arq)
+        notas = [ler_xml(conteudo)] if _tipo_real(conteudo, arq.tipo) == "xml" else ler_pdf(conteudo)
     except NaoEhNota as exc:
         _finalizar(aid, "ignorado", str(exc))
         return
     except ErroLeitura as exc:
         _finalizar(aid, "erro", str(exc))
+        return
+    except onedrive.ErroOneDrive as exc:
+        _esquecer_remoto(arq.remoto_id)
+        _finalizar(aid, "erro", f"{exc} O arquivo será lido de novo na próxima leitura do OneDrive.")
         return
     except FileNotFoundError:
         _finalizar(aid, "erro", "O arquivo enviado não foi encontrado no servidor. Envie novamente.")
@@ -189,7 +221,8 @@ def processar_arquivo(aid: int) -> None:
         _finalizar(aid, "erro", "Não foi possível ler este arquivo (formato inesperado).")
         return
     finally:
-        caminho.unlink(missing_ok=True)
+        if arq.origem == "upload" and arq.caminho:
+            Path(arq.caminho).unlink(missing_ok=True)
 
     resultados: list[tuple[Nota, str]] = []
     try:
@@ -209,7 +242,35 @@ def processar_arquivo(aid: int) -> None:
         status = "ok"
 
     mensagem = _mensagem(resultados, notas)
+    if tipos & {"nova", "atualizada"}:
+        planilha.marcar_suja()
+        if arq.origem == "upload" and settings.onedrive_copiar_envios and onedrive.conectado():
+            aviso = _copiar_para_onedrive(arq, conteudo, notas[0])
+            if aviso:
+                mensagem += "\n" + aviso
     _finalizar(aid, status, mensagem, [(n.id, r) for n, r in resultados])
+
+
+def _copiar_para_onedrive(arq: Arquivo, conteudo: bytes, dados: dict) -> str:
+    """Guarda a nota arrastada na tela em Notas/Enviadas pelo app/AAAA-MM/, e marca
+    como já lida para a leitura da pasta não processá-la de novo."""
+    try:
+        g = onedrive.Graph()
+        drive_id, pasta_id = g.resolver_pasta(settings.onedrive_pasta_notas)
+        for parte in [settings.onedrive_pasta_envios, (dados.get("data_emissao") or "")[:7] or "sem-data"]:
+            pasta_id = g.garantir_subpasta(drive_id, pasta_id, parte)
+        nome = Path(arq.nome).name
+        item = g.enviar(drive_id, pasta_id, nome, conteudo, conflito="rename")
+        with SessionLocal() as s:
+            d = (item.get("parentReference") or {}).get("driveId", drive_id)
+            if s.scalar(select(ArquivoRemoto).where(ArquivoRemoto.drive_id == d, ArquivoRemoto.item_id == item["id"])) is None:
+                s.add(ArquivoRemoto(drive_id=d, item_id=item["id"], caminho=f"{settings.onedrive_pasta_envios}/{nome}",
+                                    ctag=item.get("cTag", "")))
+                s.commit()
+        return ""
+    except Exception as exc:  # noqa: BLE001 - copiar é um extra; a nota já foi lida
+        log.warning("Não foi possível copiar %s para o OneDrive: %s", arq.nome, exc)
+        return "Atenção: a nota foi lida, mas não foi possível guardar uma cópia no OneDrive."
 
 
 def _brl(v: float | None) -> str:

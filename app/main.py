@@ -15,11 +15,11 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import processing
+from . import onedrive, planilha, processing, sincronizacao
+from .auth import admin_atual, admin_csrf, usuario_atual, usuario_atual_opcional, verificar_csrf
 from .auth import router as auth_router
-from .auth import usuario_atual, usuario_atual_opcional, verificar_csrf
 from .config import settings
-from .db import Arquivo, ArquivoNota, Lote, Nota, SessionLocal, Usuario, agora, init_db
+from .db import Arquivo, ArquivoNota, Lote, Nota, SessionLocal, Usuario, agora, init_db, ler_config
 from .excel import gerar_planilha
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -36,8 +36,12 @@ MAX_ZIP_TOTAL = 2 * 1024 * 1024 * 1024  # 2 GB descompactados
 async def lifespan(_app: FastAPI):
     init_db()
     processing.iniciar_workers()
+    planilha.iniciar()
+    if not (settings.allowed_emails or settings.admin_emails or settings.allowed_email_domains):
+        log.warning("Nenhum e-mail liberado (ALLOWED_EMAILS / ADMIN_EMAILS): ninguém conseguirá entrar.")
     log.info("Servidor pronto (%d workers)", settings.max_workers)
     yield
+    planilha.parar()
     processing.parar_workers()
 
 
@@ -79,7 +83,63 @@ def saude():
 # ------------------------------------------------------------------ API
 @app.get("/api/me")
 def me(request: Request, u: Usuario = Depends(usuario_atual)):
-    return {"nome": u.nome, "email": u.email, "csrf": request.session.get("csrf")}
+    return {
+        "nome": u.nome,
+        "email": u.email,
+        "csrf": request.session.get("csrf"),
+        "admin": settings.eh_admin(u.email),
+    }
+
+
+# ------------------------------------------------------------------ OneDrive
+@app.get("/api/onedrive/status")
+def onedrive_status(u: Usuario = Depends(usuario_atual)):
+    return {
+        "configurado": settings.microsoft_configured,
+        "conectado": onedrive.conectado(),
+        "conta": ler_config("onedrive_conta"),
+        "pasta": settings.onedrive_pasta_notas,
+        "planilha_caminho": settings.onedrive_planilha,
+        "planilha_url": ler_config("planilha_url"),
+        "planilha_atualizada_em": ler_config("planilha_atualizada_em"),
+        "planilha_notas": ler_config("planilha_notas"),
+        "planilha_status": "pendente" if planilha.esta_suja() and onedrive.conectado() else ler_config("planilha_status"),
+        "planilha_msg": ler_config("planilha_msg"),
+        "sync_ultima": ler_config("sync_ultima"),
+        "sync_auto_minutos": settings.sync_auto_minutos,
+        "admin": settings.eh_admin(u.email),
+    }
+
+
+@app.post("/api/onedrive/sincronizar")
+def onedrive_sincronizar(u: Usuario = Depends(verificar_csrf)):
+    try:
+        return sincronizacao.sincronizar(u.id)
+    except sincronizacao.LeituraEmAndamento as exc:
+        raise HTTPException(409, str(exc)) from None
+    except onedrive.NaoConectado as exc:
+        raise HTTPException(409, str(exc)) from None
+    except onedrive.ErroOneDrive as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
+@app.post("/api/onedrive/planilha")
+def onedrive_atualizar_planilha(_: Usuario = Depends(verificar_csrf)):
+    planilha.marcar_suja()
+    return {"ok": True}
+
+
+@app.get("/onedrive/conectar")
+def onedrive_conectar(request: Request, _: Usuario = Depends(admin_atual)):
+    if not settings.microsoft_configured:
+        raise HTTPException(400, "Configure AZURE_CLIENT_ID e AZURE_CLIENT_SECRET primeiro.")
+    return onedrive.iniciar_conexao(request)
+
+
+@app.post("/api/onedrive/desconectar")
+def onedrive_desconectar(_: Usuario = Depends(admin_csrf)):
+    onedrive.desconectar()
+    return {"ok": True}
 
 
 @app.get("/api/status")

@@ -14,6 +14,7 @@
   --raio: 14px;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
@@ -149,3 +150,20 @@ main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
 .alerta.erro { background: var(--vermelho-claro); color: var(--vermelho); }
 .form-dev { display: flex; flex-direction: column; gap: 10px; margin-top: 24px; padding-top: 20px; border-top: 1px dashed var(--borda); }
 .aviso-dev { color: var(--amarelo); margin: 0; font-size: 14px; }
+
+/* ---------- OneDrive ---------- */
+.onedrive { border: 2px solid var(--azul); border-radius: var(--raio); padding: 20px 22px; background: #fff; }
+.onedrive-cab { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.onedrive-titulo { font-size: 20px; font-weight: 700; color: var(--azul); }
+.onedrive-pasta { color: var(--cinza); margin-top: 2px; }
+.onedrive-acoes { display: flex; gap: 10px; flex-wrap: wrap; }
+.onedrive-status { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 6px; font-size: 15px; }
+.onedrive-status li:empty { display: none; }
+.onedrive-status .ok { color: var(--verde); }
+.onedrive-status .alerta-txt { color: var(--amarelo); }
+.onedrive-status .erro-txt { color: var(--vermelho); }
+.onedrive-status button.link { background: none; border: 0; color: var(--azul); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
+.separador { text-align: center; color: var(--cinza); margin: 22px 0 14px; position: relative; }
+.separador::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--borda); }
+.separador span { background: #fff; padding: 0 12px; position: relative; font-size: 14px; }
+.botoes-login { display: grid; gap: 10px; }

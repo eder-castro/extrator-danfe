@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     func,
@@ -66,6 +67,9 @@ class Arquivo(Base):
     nome: Mapped[str] = mapped_column(String(500))
     tipo: Mapped[str] = mapped_column(String(10))  # xml | pdf
     caminho: Mapped[str] = mapped_column(String(1000), default="")
+    # upload (arrastado na tela) | onedrive (lido da pasta do OneDrive)
+    origem: Mapped[str] = mapped_column(String(10), default="upload")
+    remoto_id: Mapped[int | None] = mapped_column(ForeignKey("arquivos_remotos.id"), nullable=True)
     # pendente | processando | ok | atualizada | duplicada | erro | ignorado
     status: Mapped[str] = mapped_column(String(20), default="pendente", index=True)
     mensagem: Mapped[str] = mapped_column(Text, default="")
@@ -73,6 +77,29 @@ class Arquivo(Base):
     processado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     lote: Mapped[Lote] = relationship(back_populates="arquivos")
     vinculos: Mapped[list["ArquivoNota"]] = relationship(back_populates="arquivo")
+
+
+class ArquivoRemoto(Base):
+    """Arquivos já vistos na pasta do OneDrive (para ler só o que for novo ou alterado)."""
+
+    __tablename__ = "arquivos_remotos"
+    __table_args__ = (UniqueConstraint("drive_id", "item_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    drive_id: Mapped[str] = mapped_column(String(100))
+    item_id: Mapped[str] = mapped_column(String(100))
+    caminho: Mapped[str] = mapped_column(String(1000), default="")
+    # "cTag" do OneDrive: muda quando o CONTEÚDO do arquivo muda. Vazio = ler de novo.
+    ctag: Mapped[str] = mapped_column(String(200), default="")
+    visto_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+
+class Configuracao(Base):
+    """Pares chave/valor: token do OneDrive (criptografado), situação da planilha etc."""
+
+    __tablename__ = "configuracoes"
+    chave: Mapped[str] = mapped_column(String(100), primary_key=True)
+    valor: Mapped[str] = mapped_column(Text, default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, onupdate=agora)
 
 
 class ArquivoNota(Base):
@@ -137,9 +164,36 @@ def init_db() -> None:
     Base.metadata.create_all(engine)
 
 
+def ler_config(chave: str, padrao: str = "") -> str:
+    with SessionLocal() as s:
+        c = s.get(Configuracao, chave)
+        return c.valor if c else padrao
+
+
+def gravar_config(**valores: str) -> None:
+    with SessionLocal() as s:
+        for chave, valor in valores.items():
+            s.merge(Configuracao(chave=chave, valor=valor, atualizado_em=agora()))
+        s.commit()
+
+
+def apagar_config(*chaves: str) -> None:
+    with SessionLocal() as s:
+        for chave in chaves:
+            c = s.get(Configuracao, chave)
+            if c:
+                s.delete(c)
+        s.commit()
+
+
 __all__ = [
     "Arquivo",
     "ArquivoNota",
+    "ArquivoRemoto",
+    "Configuracao",
+    "apagar_config",
+    "gravar_config",
+    "ler_config",
     "Base",
     "Lote",
     "Nota",

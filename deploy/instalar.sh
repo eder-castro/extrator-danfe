@@ -38,7 +38,7 @@ if [ ! -f .env ]; then
   cp .env.example .env
   SEGREDO="$(openssl rand -base64 48 | tr -d '\n/+=')"
   sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$SEGREDO|" .env
-  sed -i "s|^AZURE_REDIRECT_URI=.*|AZURE_REDIRECT_URI=https://$DOMINIO/auth/callback|" .env
+  sed -i "s|^PUBLIC_URL=.*|PUBLIC_URL=https://$DOMINIO|" .env
   sed -i "s|^DEV_LOGIN=.*|DEV_LOGIN=false|" .env
   echo "DOMINIO=$DOMINIO" >> .env
 fi
@@ -46,10 +46,12 @@ fi
 echo
 echo "================================================================"
 echo " Endereço do sistema:  https://$DOMINIO"
-echo " Cadastre no Azure (URI de redirecionamento):"
-echo "     https://$DOMINIO/auth/callback"
+echo " URIs de redirecionamento para cadastrar:"
+echo "     Microsoft (Azure): https://$DOMINIO/auth/callback"
+echo "     Google:            https://$DOMINIO/auth/google/callback"
 echo
 echo " Próximos passos:"
-echo "   1. nano $PASTA/.env   -> preencha AZURE_CLIENT_ID, AZURE_CLIENT_SECRET e AZURE_TENANT_ID"
+echo "   1. nano $PASTA/.env   -> preencha ADMIN_EMAILS, ALLOWED_EMAILS,"
+echo "      AZURE_CLIENT_ID/SECRET e GOOGLE_CLIENT_ID/SECRET"
 echo "   2. cd $PASTA && sudo docker compose -f docker-compose.prod.yml up -d --build"
 echo "================================================================"

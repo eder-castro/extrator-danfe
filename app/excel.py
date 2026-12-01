@@ -140,7 +140,9 @@ def _escrever(ws, linha: int, valores: list, colunas) -> None:
             cel.number_format = col[2]
 
 
-def gerar_planilha(notas: list[dict], ocorrencias: list[dict] | None = None) -> bytes:
+def gerar_planilha(
+    notas: list[dict], ocorrencias: list[dict] | None = None, leia_me: list[str] | None = None
+) -> bytes:
     """``notas``: dicts com chave, origem, importado_por, importado_em, dados(dict).
 
     ``ocorrencias``: dicts com arquivo, status, mensagem.
@@ -207,6 +209,14 @@ def gerar_planilha(notas: list[dict], ocorrencias: list[dict] | None = None) -> 
             _escrever(ws_o, li, [o["arquivo"], o["status"], o["mensagem"]], cols_o)
             ws_o.cell(row=li, column=3).alignment = Alignment(wrap_text=True, vertical="top")
         _finalizar_aba(ws_o, len(cols_o), len(ocorrencias) + 1)
+
+    if leia_me:
+        ws_l = wb.create_sheet("Leia-me")
+        ws_l.column_dimensions["A"].width = 100
+        for li, texto in enumerate(leia_me, 1):
+            cel = ws_l.cell(row=li, column=1, value=texto)
+            if texto.startswith("ATENÇÃO"):
+                cel.font = Font(bold=True, color="B3261E")
 
     buf = io.BytesIO()
     wb.save(buf)
