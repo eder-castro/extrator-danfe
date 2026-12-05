@@ -170,6 +170,7 @@ def test_coluna_do_usuario_sobrevive_a_atualizacao(fake):
     linhas = {ws.cell(row=r, column=2).value: r for r in range(2, ws.max_row + 1)}
     assert 751 in linhas
     assert ws.cell(row=linhas[750], column=cab.index("Pago em") + 1).value == "pago dia 10"
+    assert ws.cell(row=linhas[750], column=cab.index("Arquivo(s) de origem") + 1).value == "NFe750.xml"
 
 
 def test_nota_arrastada_e_copiada_para_onedrive(fake):

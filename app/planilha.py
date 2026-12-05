@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 
 from . import onedrive
 from .config import settings
-from .db import Arquivo, Nota, SessionLocal, Usuario, agora, gravar_config, ler_config
+from .db import Arquivo, ArquivoNota, Nota, SessionLocal, Usuario, agora, gravar_config, ler_config
 from .excel import gerar_planilha, ler_colunas_extras
 
 log = logging.getLogger("extrator.planilha")
@@ -47,20 +47,38 @@ def _fila_ociosa() -> bool:
     return n == 0
 
 
+def notas_para_planilha(s, notas: list[Nota]) -> list[dict]:
+    """Notas no formato do gerador da planilha, com quem importou e de quais arquivos vieram."""
+    nomes = {u.id: u.nome for u in s.scalars(select(Usuario)).all()}
+    arquivos: dict[int, list[str]] = {}
+    ids = [n.id for n in notas]
+    for i in range(0, len(ids), 500):  # em blocos: o SQLite limita o tamanho do IN (...)
+        consulta = (
+            select(ArquivoNota.nota_id, Arquivo.nome)
+            .join(Arquivo, Arquivo.id == ArquivoNota.arquivo_id)
+            .where(ArquivoNota.nota_id.in_(ids[i : i + 500]))
+            .order_by(Arquivo.id)
+        )
+        for nota_id, nome in s.execute(consulta):
+            lista = arquivos.setdefault(nota_id, [])
+            if nome not in lista:
+                lista.append(nome)
+    return [
+        {
+            "chave": n.chave,
+            "origem": n.origem,
+            "importado_por": nomes.get(n.importado_por_id, ""),
+            "importado_em": n.importado_em,
+            "arquivos": arquivos.get(n.id, []),
+            "dados": n.dados,
+        }
+        for n in notas
+    ]
+
+
 def gerar_conteudo(atual: bytes | None = None) -> tuple[bytes, int]:
     with SessionLocal() as s:
-        nomes = {u.id: u.nome for u in s.scalars(select(Usuario)).all()}
-        notas = s.scalars(select(Nota)).all()
-        dados = [
-            {
-                "chave": n.chave,
-                "origem": n.origem,
-                "importado_por": nomes.get(n.importado_por_id, ""),
-                "importado_em": n.importado_em,
-                "dados": n.dados,
-            }
-            for n in notas
-        ]
+        dados = notas_para_planilha(s, s.scalars(select(Nota)).all())
     leia_me = [
         "Planilha gerada automaticamente pelo Extrator de Notas Fiscais.",
         f"Última atualização: {datetime.now():%d/%m/%Y %H:%M}. Total de notas: {len(dados)}.",

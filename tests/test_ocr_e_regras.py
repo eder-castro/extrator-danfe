@@ -211,3 +211,21 @@ def test_colunas_do_usuario_sao_mantidas():
 def test_sem_planilha_anterior():
     assert ler_colunas_extras(None) == {"colunas": [], "valores": {}}
     assert ler_colunas_extras(b"nao e xlsx") == {"colunas": [], "valores": {}}
+
+
+# ------------------------------------------------------------------ pedido e contrato
+def test_pedido_e_contrato_pelos_prefixos():
+    from app.parsers.referencias import completar_pedido_e_contrato
+
+    d = {
+        "pedido_compra": "",
+        "info_complementar": "REF. PEDIDO 4500012345 CONTRATO Nº 4700098765 - OBRA 12. TEL 4500123",
+        "itens": [{"descricao": "SERVICO PEDIDO 4300011111", "pedido": ""}, {"descricao": "X 45001234567"}],
+    }
+    completar_pedido_e_contrato(d)
+    assert d["pedido_compra"] == "4500012345 / 4300011111"  # 11 dígitos e 7 dígitos não contam
+    assert d["contrato"] == "4700098765"
+
+    xml = {"pedido_compra": "PC-77", "contrato": "CT-1", "info_complementar": "4500123456"}
+    completar_pedido_e_contrato(xml)
+    assert (xml["pedido_compra"], xml["contrato"]) == ("PC-77", "CT-1")  # o campo próprio prevalece

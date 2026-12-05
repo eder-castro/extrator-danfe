@@ -321,17 +321,7 @@ def ver_lote(lote_id: int, apos_id: int = 0, alterados_desde: str = "", u: Usuar
 
 
 def _notas_para_planilha(s, notas: list[Nota]) -> list[dict]:
-    nomes = {u.id: u.nome for u in s.scalars(select(Usuario)).all()}
-    return [
-        {
-            "chave": n.chave,
-            "origem": n.origem,
-            "importado_por": nomes.get(n.importado_por_id, ""),
-            "importado_em": n.importado_em,
-            "dados": n.dados,
-        }
-        for n in notas
-    ]
+    return planilha.notas_para_planilha(s, notas)
 
 
 def _resposta_excel(conteudo: bytes, nome: str) -> Response:

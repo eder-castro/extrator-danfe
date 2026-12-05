@@ -32,6 +32,9 @@ Web app para extrair dados de **notas fiscais de materiais (NF-e)** para uma **p
 - Scan sem chave legível: a nota é identificada por **CNPJ do emitente + série + número** e, quando o
   XML chegar, é completada (sem duplicar). Nome do fornecedor ilegível é completado com o de outra nota
   do mesmo CNPJ.
+- **Pedido e contrato da empresa** (10 dígitos, prefixos em `PREFIXOS_PEDIDO` / `PREFIXOS_CONTRATO`)
+  são achados mesmo quando o fornecedor os escreve só nas informações complementares ou na descrição.
+- A aba Notas mostra de **qual arquivo** veio cada nota (inclusive o caminho na pasta do OneDrive).
 - Eventos (cancelamento, carta de correção), CT-e, NFS-e etc. são ignorados, com aviso.
 
 ### PDF escaneado (OCR)
@@ -159,6 +162,7 @@ app/
     nfe_xml.py     leitor de XML da NF-e/NFC-e (protegido contra XXE)
     danfe_pdf.py   leitor de DANFE em PDF (digital ou escaneado) e conferência dos totais
     ocr.py         OCR (Tesseract), correção de rotação e código de barras (zbar)
+    referencias.py nº de pedido e de contrato da empresa citados na nota
   static/          interface (HTML/CSS/JS puro)
 tests/             testes + gerador de notas fictícias + OneDrive simulado
 ```

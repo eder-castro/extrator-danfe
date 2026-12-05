@@ -35,6 +35,7 @@ from .db import Arquivo, ArquivoNota, ArquivoRemoto, Nota, SessionLocal, Usuario
 from .parsers.common import ErroLeitura, NaoEhNota, chave_provisoria_de, eh_provisoria
 from .parsers.danfe_pdf import ler_pdf
 from .parsers.nfe_xml import ler_xml
+from .parsers.referencias import completar_pedido_e_contrato
 
 log = logging.getLogger("extrator.processamento")
 
@@ -311,6 +312,7 @@ def _campos_nota(dados: dict) -> dict:
 
 def _gravar_nota(dados: dict, usuario_id: int) -> tuple[Nota, str]:
     """Insere a nota ou trata duplicidade, com novas tentativas em caso de corrida."""
+    completar_pedido_e_contrato(dados)
     ultimo_erro: Exception | None = None
     for _ in range(8):
         try:

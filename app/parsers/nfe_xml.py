@@ -252,6 +252,7 @@ def ler_xml(conteudo: bytes) -> dict:
             "peso_bruto": _num(vol, "pesoB"),
         },
         "pedido_compra": _txt(compra, "xPed"),
+        "contrato": _txt(compra, "xCont"),
         "duplicatas": duplicatas,
         "protocolo": protocolo,
         "situacao": situacao,
