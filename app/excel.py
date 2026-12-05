@@ -4,11 +4,12 @@ from __future__ import annotations
 import io
 from datetime import datetime
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.formula.translate import Translator
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .parsers.common import formatar_cnpj_cpf
+from .parsers.common import eh_provisoria, formatar_cnpj_cpf, so_digitos
 
 MOEDA = '"R$" #,##0.00'
 QTD = "#,##0.0000"
@@ -31,13 +32,17 @@ def _dt(v):
         return None
 
 
+def _chave(n) -> str:
+    return "(ilegível no scan)" if eh_provisoria(n["chave"]) else n["chave"]
+
+
 def _num(v):
     return float(v) if isinstance(v, (int, float)) else None
 
 
 # (título, função que extrai o valor, formato, largura)
 COLS_NOTAS = [
-    ("Chave de acesso", lambda n, d: n["chave"], "@", 47),
+    ("Chave de acesso", lambda n, d: _chave(n), "@", 47),
     ("Número", lambda n, d: int(d["numero"]) if str(d.get("numero", "")).isdigit() else d.get("numero"), "0", 10),
     ("Série", lambda n, d: d.get("serie"), None, 6),
     ("Modelo", lambda n, d: d.get("modelo"), None, 7),
@@ -82,7 +87,7 @@ COLS_NOTAS = [
 ]
 
 COLS_ITENS = [
-    ("Chave de acesso", lambda n, d, i: n["chave"], "@", 47),
+    ("Chave de acesso", lambda n, d, i: _chave(n), "@", 47),
     ("Nº nota", lambda n, d, i: int(d["numero"]) if str(d.get("numero", "")).isdigit() else d.get("numero"), "0", 9),
     ("Data emissão", lambda n, d, i: _dt(d.get("data_emissao")), DATA, 12),
     ("CNPJ emitente", lambda n, d, i: formatar_cnpj_cpf(d["emitente"].get("cnpj_cpf", "")), None, 20),
@@ -97,6 +102,9 @@ COLS_ITENS = [
     ("Quantidade", lambda n, d, i: _num(i.get("quantidade")), QTD, 12),
     ("Valor unitário", lambda n, d, i: _num(i.get("valor_unitario")), '"R$" #,##0.0000', 14),
     ("Valor total", lambda n, d, i: _num(i.get("valor_total")), MOEDA, 14),
+    ("Lote", lambda n, d, i: i.get("lote"), "@", 14),
+    ("Fabricação", lambda n, d, i: i.get("data_fabricacao"), "@", 11),
+    ("Validade", lambda n, d, i: i.get("data_validade"), "@", 11),
     ("Desconto", lambda n, d, i: _num(i.get("valor_desconto")), MOEDA, 11),
     ("Frete", lambda n, d, i: _num(i.get("valor_frete")), MOEDA, 11),
     ("EAN/GTIN", lambda n, d, i: i.get("ean"), "@", 15),
@@ -140,12 +148,70 @@ def _escrever(ws, linha: int, valores: list, colunas) -> None:
             cel.number_format = col[2]
 
 
+# ------------------------------------------------------------ colunas do usuário
+NOMES_NOTAS = {c[0] for c in COLS_NOTAS}
+
+
+def _id_linha(chave, cnpj, numero) -> list[tuple]:
+    ids = []
+    if chave and not str(chave).startswith("("):
+        ids.append(("c", str(chave)))
+    if cnpj and numero not in (None, ""):
+        ids.append(("n", so_digitos(str(cnpj)), str(numero)))
+    return ids
+
+
+def ler_colunas_extras(conteudo: bytes | None) -> dict:
+    """Colunas que o usuário acrescentou à aba Notas de uma planilha gerada antes.
+
+    Retorna ``{"colunas": [(titulo, largura)], "valores": {id_da_nota: {titulo: (valor, formato, celula)}}}``.
+    A nota é reconhecida pela chave de acesso ou, sem ela, por CNPJ do emitente + número.
+    """
+    vazio = {"colunas": [], "valores": {}}
+    if not conteudo:
+        return vazio
+    try:
+        wb = load_workbook(io.BytesIO(conteudo))
+    except Exception:  # noqa: BLE001 - arquivo corrompido ou não é xlsx
+        return vazio
+    if "Notas" not in wb.sheetnames:
+        return vazio
+    ws = wb["Notas"]
+    cab = {c.value: c.column for c in ws[1] if isinstance(c.value, str) and c.value.strip()}
+    extras = [t for t in cab if t not in NOMES_NOTAS]
+    if not extras or "Chave de acesso" not in cab:
+        return vazio
+    colunas = [(t, ws.column_dimensions[get_column_letter(cab[t])].width or 16) for t in extras]
+    valores: dict = {}
+    for linha in ws.iter_rows(min_row=2):
+        def v(titulo):
+            col = cab.get(titulo)
+            return linha[col - 1].value if col and col <= len(linha) else None
+
+        ids = _id_linha(v("Chave de acesso"), v("CNPJ/CPF emitente"), v("Número"))
+        if not ids:
+            continue
+        dados = {}
+        for t in extras:
+            if cab[t] > len(linha):
+                continue
+            cel = linha[cab[t] - 1]
+            if cel.value not in (None, ""):
+                dados[t] = (cel.value, cel.number_format, cel.coordinate)
+        if dados:
+            for i in ids:
+                valores.setdefault(i, dados)
+    return {"colunas": colunas, "valores": valores}
+
+
 def gerar_planilha(
-    notas: list[dict], ocorrencias: list[dict] | None = None, leia_me: list[str] | None = None
+    notas: list[dict], ocorrencias: list[dict] | None = None, leia_me: list[str] | None = None,
+    extras: dict | None = None,
 ) -> bytes:
     """``notas``: dicts com chave, origem, importado_por, importado_em, dados(dict).
 
     ``ocorrencias``: dicts com arquivo, status, mensagem.
+    ``extras``: colunas do usuário a manter (ver ``ler_colunas_extras``).
     """
     wb = Workbook()
     ws_n = wb.active
@@ -166,6 +232,15 @@ def gerar_planilha(
     ]
     _cabecalho(ws_d, cols_dup)
 
+    extras = extras or {"colunas": [], "valores": {}}
+    base_extra = len(COLS_NOTAS) + 1
+    for k, (titulo, largura) in enumerate(extras["colunas"]):
+        cel = ws_n.cell(row=1, column=base_extra + k, value=titulo)
+        cel.fill = PatternFill("solid", fgColor="7A5C00")  # cor diferente: coluna sua
+        cel.font = FONTE_CAB
+        cel.alignment = Alignment(vertical="center", wrap_text=True)
+        ws_n.column_dimensions[get_column_letter(base_extra + k)].width = largura
+
     li_n = li_i = li_d = 1
     notas = sorted(notas, key=lambda n: (n["dados"].get("data_emissao") or "", n["chave"]))
     for n in notas:
@@ -175,6 +250,19 @@ def gerar_planilha(
         d.setdefault("totais", {})
         li_n += 1
         _escrever(ws_n, li_n, [f(n, d) for _, f, *_ in COLS_NOTAS], COLS_NOTAS)
+        if extras["colunas"]:
+            ids = _id_linha(_chave(n), d["emitente"].get("cnpj_cpf"), d.get("numero"))
+            meus = next((extras["valores"][i] for i in ids if i in extras["valores"]), {})
+            for k, (titulo, _) in enumerate(extras["colunas"]):
+                if titulo not in meus:
+                    continue
+                valor, formato, origem = meus[titulo]
+                cel = ws_n.cell(row=li_n, column=base_extra + k)
+                if isinstance(valor, str) and valor.startswith("="):
+                    # a linha da nota pode ter mudado: ajusta as referências da fórmula
+                    valor = Translator(valor, origin=origem).translate_formula(cel.coordinate)
+                cel.value = valor
+                cel.number_format = formato
         for item in d.get("itens") or []:
             li_i += 1
             _escrever(ws_i, li_i, [f(n, d, item) for _, f, *_ in COLS_ITENS], COLS_ITENS)
@@ -183,7 +271,7 @@ def gerar_planilha(
             _escrever(
                 ws_d,
                 li_d,
-                [n["chave"], d.get("numero"), d["emitente"].get("nome"), dup.get("numero"),
+                [_chave(n), d.get("numero"), d["emitente"].get("nome"), dup.get("numero"),
                  _dt(dup.get("vencimento")), _num(dup.get("valor"))],
                 cols_dup,
             )
@@ -197,7 +285,7 @@ def gerar_planilha(
         cel.number_format = MOEDA
         cel.font = Font(bold=True)
 
-    _finalizar_aba(ws_n, len(COLS_NOTAS), li_n)
+    _finalizar_aba(ws_n, len(COLS_NOTAS) + len(extras["colunas"]), li_n)
     _finalizar_aba(ws_i, len(COLS_ITENS), li_i)
     _finalizar_aba(ws_d, len(cols_dup), li_d)
 

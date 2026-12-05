@@ -100,7 +100,8 @@ def _brl(v: float) -> str:
 
 
 def gerar_danfe_pdf(numero=2, cnpj="12345678000195", emitente="CASA DE MATERIAIS EXEMPLO LTDA",
-                    itens=None, numeros: list[int] | None = None) -> tuple[str, bytes]:
+                    itens=None, numeros: list[int] | None = None, duplicatas: int = 0,
+                    codigo_barras: bool = False, boleto: bool = False) -> tuple[str, bytes]:
     """Desenha um DANFE simplificado no layout padrão (rótulos pequenos sobre valores em caixas)."""
     import io
 
@@ -155,6 +156,11 @@ def gerar_danfe_pdf(numero=2, cnpj="12345678000195", emitente="CASA DE MATERIAIS
         caixa(xk, y + 25, wk, 25, "CHAVE DE ACESSO", " ".join(chave[i:i + 4] for i in range(0, 44, 4)), tam=7.5)
         c.setFont("Helvetica", 6)
         c.drawString(xk + 3, y + 8, "Consulta de autenticidade no portal nacional da NF-e")
+        if codigo_barras:
+            from reportlab.graphics.barcode import code128
+
+            bc = code128.Code128(chave, barHeight=22, barWidth=0.62)
+            bc.drawOn(c, xk + (wk - bc.width) / 2, y + 51)
 
         y -= 22
         caixa(m, y, 320, 22, "NATUREZA DA OPERAÇÃO", "VENDA DE MERCADORIA")
@@ -181,6 +187,20 @@ def gerar_danfe_pdf(numero=2, cnpj="12345678000195", emitente="CASA DE MATERIAIS
         ipi = round(total_prod * 0.05, 2)
         frete = 150.0
         vnf = round(total_prod + ipi + frete, 2)
+
+        if duplicatas:
+            y -= 14
+            c.setFont("Helvetica-Bold", 6.5)
+            c.drawString(m, y + 4, "FATURA / DUPLICATA")
+            y -= 26
+            parcela = round(vnf / duplicatas, 2)
+            wd = (W - 2 * m) / 4
+            for k in range(duplicatas):
+                valor = parcela if k < duplicatas - 1 else round(vnf - parcela * (duplicatas - 1), 2)
+                x = m + k * wd
+                c.rect(x, y, wd, 26)
+                c.setFont("Helvetica", 6.5)
+                c.drawString(x + 3, y + 16, f"{k + 1:03d}   {10 + k:02d}/12/2026   {_brl(valor)}")
 
         y -= 14
         c.setFont("Helvetica-Bold", 6.5)
@@ -237,9 +257,35 @@ def gerar_danfe_pdf(numero=2, cnpj="12345678000195", emitente="CASA DE MATERIAIS
         c.rect(m, y - 50, W - 2 * m, 50)
         c.setFont("Helvetica", 5.5)
         c.drawString(m + 2, y - 7, "INFORMAÇÕES COMPLEMENTARES")
+        c.setFont("Helvetica", 7)
+        c.drawString(m + 2, y - 18, f"PEDIDO DE COMPRA 4500{numero}  ENTREGA NA OBRA 12")
         c.showPage()
+        if boleto:
+            c.setFont("Helvetica-Bold", 14)
+            c.drawString(m, H - 60, "BANCO EXEMPLO S.A.   |001-9|   00190.00009 01234.567891 23456.789012 1 99990000012345")
+            c.setFont("Helvetica", 10)
+            c.drawString(m, H - 90, "LOCAL DE PAGAMENTO: PAGÁVEL PREFERENCIALMENTE EM QUALQUER BANCO ATÉ O VENCIMENTO")
+            c.drawString(m, H - 110, "BENEFICIÁRIO: CASA DE MATERIAIS EXEMPLO LTDA   VENCIMENTO 10/12/2026   VALOR R$ 999,00")
+            c.drawString(m, H - 140, "FICHA DE COMPENSAÇÃO   AUTENTICAÇÃO MECÂNICA")
+            c.showPage()
     c.save()
     return chaves[0], buf.getvalue()
+
+
+def escanear(pdf: bytes, dpi: int = 200, girar: int = 0) -> bytes:
+    """Simula um scan: cada página vira só imagem (sem texto), opcionalmente de cabeça para baixo."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument(pdf)
+    imagens = [doc[i].render(scale=dpi / 72, grayscale=True).to_pil().convert("L") for i in range(len(doc))]
+    doc.close()
+    if girar:
+        imagens = [im.rotate(girar, expand=True) for im in imagens]
+    buf = io.BytesIO()
+    imagens[0].save(buf, format="PDF", save_all=True, append_images=imagens[1:], resolution=dpi)
+    return buf.getvalue()
 
 
 def main(destino: str = "tests/amostras") -> None:

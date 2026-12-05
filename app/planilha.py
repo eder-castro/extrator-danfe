@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from . import onedrive
 from .config import settings
 from .db import Arquivo, Nota, SessionLocal, Usuario, agora, gravar_config, ler_config
-from .excel import gerar_planilha
+from .excel import gerar_planilha, ler_colunas_extras
 
 log = logging.getLogger("extrator.planilha")
 
@@ -47,7 +47,7 @@ def _fila_ociosa() -> bool:
     return n == 0
 
 
-def gerar_conteudo() -> tuple[bytes, int]:
+def gerar_conteudo(atual: bytes | None = None) -> tuple[bytes, int]:
     with SessionLocal() as s:
         nomes = {u.id: u.nome for u in s.scalars(select(Usuario)).all()}
         notas = s.scalars(select(Nota)).all()
@@ -65,18 +65,25 @@ def gerar_conteudo() -> tuple[bytes, int]:
         "Planilha gerada automaticamente pelo Extrator de Notas Fiscais.",
         f"Última atualização: {datetime.now():%d/%m/%Y %H:%M}. Total de notas: {len(dados)}.",
         "",
-        "ATENÇÃO: não edite esta planilha. Ela é substituída inteira a cada atualização",
-        "e qualquer alteração feita aqui será perdida.",
-        "Para análises, crie outra planilha e copie os dados ou use",
-        "Dados > Obter Dados apontando para este arquivo.",
+        "ATENÇÃO: os dados das notas são regravados a cada atualização; alterações neles se perdem.",
+        "",
+        "Você PODE acrescentar colunas suas à direita na aba Notas (ex.: “Pago em”, “Centro de custo”,",
+        "“Observação”). Elas são mantidas a cada atualização, ligadas à nota pela chave de acesso,",
+        "e aparecem com o título em cor diferente. Fórmulas nessas colunas também são mantidas.",
+        "Outras abas, gráficos e formatações que você criar aqui NÃO são mantidos:",
+        "para isso, use outra planilha que busque os dados desta (Dados > Obter Dados).",
     ]
-    return gerar_planilha(dados, leia_me=leia_me), len(dados)
+    return gerar_planilha(dados, leia_me=leia_me, extras=ler_colunas_extras(atual)), len(dados)
 
 
 def atualizar_agora() -> None:
     """Gera e envia a planilha (lança exceção em caso de erro)."""
-    conteudo, total = gerar_conteudo()
-    item = onedrive.Graph().enviar_no_caminho(settings.onedrive_planilha, conteudo)
+    g = onedrive.Graph()
+    # baixa a versão atual para manter as colunas que os usuários acrescentaram;
+    # se o download falhar (e não for "arquivo não existe"), não sobrescreve nada
+    atual = g.baixar_no_caminho(settings.onedrive_planilha, limite=200 * 1024 * 1024)
+    conteudo, total = gerar_conteudo(atual)
+    item = g.enviar_no_caminho(settings.onedrive_planilha, conteudo)
     gravar_config(
         planilha_status="ok",
         planilha_msg="",

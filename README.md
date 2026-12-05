@@ -8,7 +8,9 @@ Web app para extrair dados de **notas fiscais de materiais (NF-e)** para uma **p
 - Login com **conta Google** ou **conta Microsoft** (pessoal/Família), só para e-mails liberados
 - Interface simples, em português, feita para quem não é da área de TI
 - **Controle de concorrência**: vários usuários ao mesmo tempo, sem duplicar notas
-- Planilha com as abas **Notas**, **Itens**, **Duplicatas (cobrança)** e **Ocorrências**
+- Lê também **DANFE escaneada** (PDF que é só imagem), por OCR e pelo código de barras da nota
+- Planilha com as abas **Notas**, **Itens**, **Duplicatas (cobrança)** e **Ocorrências**; as colunas
+  que você acrescentar na aba Notas são mantidas
 
 ![Tela do sistema](docs/tela.png)
 
@@ -17,12 +19,28 @@ Web app para extrair dados de **notas fiscais de materiais (NF-e)** para uma **p
 | Origem | Confiabilidade | Dados |
 |---|---|---|
 | **XML** (recomendado) | 100% | Tudo: emitente, destinatário, totais e impostos, cada item (código, descrição, NCM, CFOP, unidade, quantidade, valores, ICMS/IPI/PIS/COFINS, pedido), transporte, parcelas, protocolo |
-| **PDF (DANFE)** | Melhor esforço | Chave de acesso (validada), número, série, CNPJ e nome do emitente, destinatário, datas, natureza, totais, protocolo e a tabela de itens |
+| **PDF (DANFE)** | Muito boa | Chave de acesso (validada), número, série, CNPJ e nome do emitente, destinatário, datas, natureza, totais, duplicatas, informações complementares, protocolo e a tabela de itens |
+| **PDF escaneado** | Depende da nitidez | O mesmo do PDF, lido por OCR. A chave sai do **código de barras** da DANFE, que costuma funcionar mesmo em scans ruins |
 
-- Se a mesma nota chegar primeiro em PDF e depois em XML, os dados do XML **substituem** os do PDF automaticamente.
-- Um PDF com **várias DANFEs** gera várias notas.
-- **Não funciona com PDF escaneado** (imagem sem texto): o sistema avisa e pede o XML.
+- Ordem de confiança: **XML > PDF > escaneado**. Se a mesma nota chegar de novo por uma fonte melhor,
+  os dados são substituídos automaticamente; por uma fonte pior, ela aparece como "já existia".
+- Um PDF com **várias DANFEs** gera várias notas. Páginas de **boleto** ou **comprovante de pagamento**
+  anexadas ao PDF são descartadas.
+- **Lote, fabricação e validade** (medicamentos, alimentos) vêm do XML (`rastro`) ou da descrição do item no PDF.
+- Os números são **conferidos entre si**: soma dos itens × total de produtos; total da nota × produtos +
+  frete + impostos − desconto; total × soma das duplicatas. Qualquer diferença vira aviso na planilha.
+- Scan sem chave legível: a nota é identificada por **CNPJ do emitente + série + número** e, quando o
+  XML chegar, é completada (sem duplicar). Nome do fornecedor ilegível é completado com o de outra nota
+  do mesmo CNPJ.
 - Eventos (cancelamento, carta de correção), CT-e, NFS-e etc. são ignorados, com aviso.
+
+### PDF escaneado (OCR)
+
+Cada página é endireitada (se estiver de lado ou de cabeça para baixo) e lida pelo **Tesseract**
+(em português). Se faltar algum campo, uma 2ª leitura com outra configuração completa só o que faltou.
+Cada página leva de 3 a 10 segundos de CPU; `OCR_SIMULTANEOS` (padrão 2) limita quantos scans são lidos
+ao mesmo tempo, para os XMLs não ficarem esperando. A imagem Docker já traz tudo instalado; para rodar
+fora do Docker: `sudo apt install tesseract-ocr tesseract-ocr-por zbar-tools`.
 
 ## Controle de concorrência
 
@@ -58,8 +76,11 @@ Os arquivos que estavam na fila quando o servidor caiu são retomados quando ele
 | Microsoft pede para esperar (limite de uso) | Espera o tempo indicado e tenta de novo, automaticamente |
 | Leitura automática | `SYNC_AUTO_MINUTOS=60` lê a pasta a cada hora, mesmo sem ninguém no sistema |
 
-> **Não edite a Planilha de Notas.xlsx**: ela é substituída inteira a cada atualização. Para análises,
-> use outra planilha que busque os dados dela (Excel → Dados → Obter Dados).
+> **Pode acrescentar colunas suas** à direita na aba Notas da planilha (ex.: "Pago em", "Centro de custo",
+> "Observação"). Antes de cada atualização o sistema lê a planilha atual e mantém essas colunas, ligadas
+> a cada nota pela chave de acesso, mesmo que a nota mude de linha (fórmulas são ajustadas). Já as
+> alterações nos dados das notas, outras abas e gráficos **não** são mantidos: para isso, use outra
+> planilha que busque os dados desta (Excel → Dados → Obter Dados).
 > O acesso ao OneDrive fica guardado **criptografado** no banco, com chave derivada do `SECRET_KEY`.
 
 ## Rodar localmente (teste rápido, sem Google/Microsoft)
@@ -136,7 +157,8 @@ app/
   db.py            modelos (SQLAlchemy)
   parsers/
     nfe_xml.py     leitor de XML da NF-e/NFC-e (protegido contra XXE)
-    danfe_pdf.py   leitor de DANFE em PDF
+    danfe_pdf.py   leitor de DANFE em PDF (digital ou escaneado) e conferência dos totais
+    ocr.py         OCR (Tesseract), correção de rotação e código de barras (zbar)
   static/          interface (HTML/CSS/JS puro)
 tests/             testes + gerador de notas fictícias + OneDrive simulado
 ```

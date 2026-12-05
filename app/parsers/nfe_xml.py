@@ -86,6 +86,14 @@ def _ler_item(det) -> dict:
     ipi_trib = _find(ipi, "IPITrib") if ipi is not None else None
     pis = _primeiro_grupo(_find(imposto, "PIS"))
     cofins = _primeiro_grupo(_find(imposto, "COFINS"))
+    # rastreabilidade (medicamentos, alimentos...): um grupo <rastro> por lote
+    rastros = _findall(prod, "rastro")
+
+    def juntar(tag: str, data: bool = False) -> str:
+        vals = [_txt(r, tag) for r in rastros]
+        if data:
+            vals = ["/".join(reversed(v[:10].split("-"))) if v else "" for v in vals]
+        return " / ".join(dict.fromkeys(v for v in vals if v))
 
     return {
         "n_item": int(det.get("nItem", "0") or 0),
@@ -118,6 +126,9 @@ def _ler_item(det) -> dict:
         "cofins_aliquota": _num(cofins, "pCOFINS"),
         "cofins_valor": _num(cofins, "vCOFINS"),
         "info_adicional": _txt(det, "infAdProd"),
+        "lote": juntar("nLote"),
+        "data_fabricacao": juntar("dFab", data=True),
+        "data_validade": juntar("dVal", data=True),
     }
 
 

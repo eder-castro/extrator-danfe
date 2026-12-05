@@ -318,6 +318,15 @@ class Graph:
                 raise ErroOneDrive(f"Falha ao enviar “{nome}” para o OneDrive (erro {r.status_code}).")
         return r.json()
 
+    def baixar_no_caminho(self, caminho: str, limite: int) -> bytes | None:
+        """Conteúdo do arquivo, ou None se ele ainda não existe. Outros erros: exceção."""
+        pasta, _, nome = caminho.rpartition("/")
+        drive_id, pasta_id = self.resolver_pasta(pasta) if pasta else self.raiz()
+        for filho in self._filhos(drive_id, pasta_id):
+            if filho["name"].casefold() == nome.casefold() and "file" in filho:
+                return self.baixar(drive_id, filho["id"], limite)
+        return None
+
     def enviar_no_caminho(self, caminho: str, conteudo: bytes) -> dict:
         """Envia substituindo, ex.: 'Rede Lotus/Planilha de Notas.xlsx'."""
         pasta, _, nome = caminho.rpartition("/")

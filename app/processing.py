@@ -32,7 +32,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from .config import settings
 from . import onedrive, planilha
 from .db import Arquivo, ArquivoNota, ArquivoRemoto, Nota, SessionLocal, Usuario, agora
-from .parsers.common import ErroLeitura, NaoEhNota
+from .parsers.common import ErroLeitura, NaoEhNota, chave_provisoria_de, eh_provisoria
 from .parsers.danfe_pdf import ler_pdf
 from .parsers.nfe_xml import ler_xml
 
@@ -288,7 +288,7 @@ def _mensagem(resultados: list[tuple[Nota, str]], notas: list[dict]) -> str:
             quando = nota.importado_em.strftime("%d/%m/%Y")
             partes.append(f"{desc} — já havia sido importada por {quem} em {quando}.")
         elif resultado == "atualizada":
-            partes.append(f"{desc} — dados do PDF substituídos pelos do XML (mais completos).")
+            partes.append(f"{desc} — dados anteriores substituídos pelos deste arquivo (mais completos).")
         else:
             avisos = dados.get("avisos") or []
             partes.append(desc + (" — Atenção: " + " ".join(avisos) if avisos else ""))
@@ -327,20 +327,59 @@ def _gravar_nota(dados: dict, usuario_id: int) -> tuple[Nota, str]:
     raise RuntimeError("Não foi possível gravar a nota após várias tentativas") from ultimo_erro
 
 
+# Quanto maior, mais confiável. Uma nota só é sobrescrita por uma leitura melhor.
+CONFIANCA = {"OCR": 1, "PDF": 2, "XML": 3}
+
+
+def _completar_pelo_cadastro(s, dados: dict) -> None:
+    """Nome do fornecedor ilegível (scan)? Usa o nome de outra nota do mesmo CNPJ."""
+    emit = dados.get("emitente") or {}
+    if emit.get("nome") or not emit.get("cnpj_cpf"):
+        return
+    nome = s.scalar(
+        select(Nota.emitente_nome)
+        .where(Nota.emitente_cnpj == emit["cnpj_cpf"], Nota.emitente_nome != "")
+        .order_by(Nota.origem.desc(), Nota.id.desc())
+        .limit(1)
+    )
+    if nome:
+        emit["nome"] = nome
+        dados.setdefault("avisos", []).append("Nome do fornecedor completado a partir de outra nota do mesmo CNPJ.")
+
+
 def _tentar_gravar(dados: dict, usuario_id: int) -> tuple[Nota, str]:
     with SessionLocal() as s:
-        existente = s.scalar(select(Nota).where(Nota.chave == dados["chave"]))
+        _completar_pelo_cadastro(s, dados)
+        chave = dados["chave"]
+        existente = s.scalar(select(Nota).where(Nota.chave == chave))
+        if existente is None and not eh_provisoria(chave):
+            # a mesma nota pode ter entrado antes por um scan sem chave legível
+            existente = s.scalar(select(Nota).where(Nota.chave == chave_provisoria_de(chave)))
+        if existente is None and eh_provisoria(chave):
+            # ...ou já existir com a chave real (XML/PDF) e agora chegou o scan
+            existente = s.scalar(
+                select(Nota).where(
+                    Nota.emitente_cnpj == dados["emitente"]["cnpj_cpf"],
+                    Nota.numero == dados["numero"],
+                    Nota.serie == dados["serie"],
+                )
+            )
         if existente is not None:
-            if existente.origem == "PDF" and dados["origem"] == "XML":
-                for k, v in _campos_nota(dados).items():
-                    setattr(existente, k, v)
+            melhora = CONFIANCA.get(dados["origem"], 0) > CONFIANCA.get(existente.origem, 0)
+            ganha_chave = eh_provisoria(existente.chave) and not eh_provisoria(chave)
+            if melhora or ganha_chave:
+                if ganha_chave:
+                    existente.chave = chave
+                if melhora or not existente.dados.get("itens"):
+                    for k, v in _campos_nota(dados).items():
+                        setattr(existente, k, v)
                 s.commit()  # UPDATE ... WHERE versao = <lida>  (optimistic lock)
                 s.refresh(existente, ["importado_por"])
                 return existente, "atualizada"
             s.refresh(existente, ["importado_por"])
             return existente, "duplicada"
 
-        nota = Nota(chave=dados["chave"], importado_por_id=usuario_id, **_campos_nota(dados))
+        nota = Nota(chave=chave, importado_por_id=usuario_id, **_campos_nota(dados))
         s.add(nota)
         s.commit()  # UNIQUE(chave) garante que só um insere
         nota.importado_por = s.get(Usuario, usuario_id)

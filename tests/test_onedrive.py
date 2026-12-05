@@ -143,6 +143,35 @@ def test_planilha_aberta_tenta_depois(fake):
     assert ler_config("planilha_status") == "ok" and not planilha.esta_suja()
 
 
+def test_coluna_do_usuario_sobrevive_a_atualizacao(fake):
+    fake.adicionar("NFe750.xml", gerar_xml(numero=750)[1])
+    c = _cliente("Bia")
+    _aguardar(c, _sync(c)["lote_id"])
+    planilha._ciclo()
+    arq = fake.caminho("Planilha de Notas.xlsx")
+
+    # alguém abre a planilha no Excel e acrescenta "Pago em" na nota 750
+    wb = load_workbook(io.BytesIO(arq["conteudo"]))
+    ws = wb["Notas"]
+    col = ws.max_column + 1
+    ws.cell(row=1, column=col, value="Pago em")
+    linha = next(r for r in range(2, ws.max_row + 1) if ws.cell(row=r, column=2).value == 750)
+    ws.cell(row=linha, column=col, value="pago dia 10")
+    buf = io.BytesIO()
+    wb.save(buf)
+    arq["conteudo"] = buf.getvalue()
+
+    fake.adicionar("NFe751.xml", gerar_xml(numero=751)[1])
+    _aguardar(c, _sync(c)["lote_id"])
+    planilha._ciclo()
+    ws = load_workbook(io.BytesIO(fake.caminho("Planilha de Notas.xlsx")["conteudo"]))["Notas"]
+    cab = [x.value for x in ws[1]]
+    assert "Pago em" in cab
+    linhas = {ws.cell(row=r, column=2).value: r for r in range(2, ws.max_row + 1)}
+    assert 751 in linhas
+    assert ws.cell(row=linhas[750], column=cab.index("Pago em") + 1).value == "pago dia 10"
+
+
 def test_nota_arrastada_e_copiada_para_onedrive(fake):
     c = _cliente("Edu")
     lote = _novo_lote(c)

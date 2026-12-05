@@ -43,6 +43,36 @@ def chave_valida(chave: str) -> bool:
     return dv == int(chave[43])
 
 
+def cnpj_valido(cnpj: str) -> bool:
+    """Confere os dois dígitos verificadores do CNPJ (evita aceitar lixo de OCR)."""
+    if not re.fullmatch(r"\d{14}", cnpj or "") or cnpj == cnpj[0] * 14:
+        return False
+
+    def dv(base: str) -> str:
+        pesos = list(range(len(base) - 7, 1, -1)) + list(range(9, 1, -1))
+        resto = sum(int(d) * p for d, p in zip(base, pesos)) % 11
+        return "0" if resto < 2 else str(11 - resto)
+
+    return dv(cnpj[:12]) == cnpj[12] and dv(cnpj[:13]) == cnpj[13]
+
+
+# Nota sem chave legível (DANFE escaneada ruim): identificada por emitente + série + número.
+PREFIXO_PROVISORIA = "PROV"
+
+
+def chave_provisoria(cnpj: str, serie: str, numero: str) -> str:
+    return f"{PREFIXO_PROVISORIA}{cnpj}{int(serie or 0):03d}{int(numero):09d}"
+
+
+def chave_provisoria_de(chave: str) -> str:
+    """A chave provisória que uma nota com esta chave real teria recebido."""
+    return f"{PREFIXO_PROVISORIA}{chave[6:20]}{chave[22:25]}{chave[25:34]}"
+
+
+def eh_provisoria(chave: str | None) -> bool:
+    return bool(chave) and chave.startswith(PREFIXO_PROVISORIA)
+
+
 def decompor_chave(chave: str) -> dict:
     """Extrai as informações embutidas na chave de acesso."""
     return {
