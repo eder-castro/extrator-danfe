@@ -36,6 +36,7 @@ from .common import (
     decompor_chave,
     numero_br,
     so_digitos,
+    UF_POR_CODIGO,
 )
 
 RE_CHAVE = re.compile(r"(?<!\d)((?:\d[\s.]?){43}\d)(?!\d)")
@@ -44,7 +45,7 @@ RE_VALOR_TXT = re.compile(r"(?<![\d,.])(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})(?![
 RE_DATA = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 RE_CNPJ_TXT = re.compile(r"(?<!\d)(\d{2}[.,]?\d{3}[.,]?\d{3}\s?/?\s?\d{4}\s?-?\s?\d{2})(?!\d)")
 RE_PROTOCOLO = re.compile(r"\b(\d{15})\b")
-RE_NUMERO_NF = re.compile(r"N[º°O0o]\s*\.?\s*:?\s*(\d{3}[.,]\d{3}[.,]\d{3}|\d{1,9})\b")
+RE_NUMERO_NF = re.compile(r"N[º°O0o]\s*\.?\s*:?\s*(\d{1,3}(?:[.,]\d{3}){1,2}|\d{1,9})\b")
 RE_SERIE = re.compile(r"S[ÉE]RIE\s*:?\s*(\d{1,3})\b", re.IGNORECASE)
 RE_DUPLICATA = re.compile(
     r"(?:([0-9]{1,3}(?:[/\-][0-9]{1,4})?[A-Z]?)\s+)?(\d{2}/\d{2}/\d{4})\s+(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})"
@@ -69,6 +70,12 @@ PARADAS_TABELA = ("DADOS ADICIONAIS", "CALCULO DO ISSQN", "INFORMACOES COMPLEMEN
 RE_PAG_DANFE = re.compile(
     r"\bDANFE\b|DOCUMENTO AUXILIAR|NOTA FISCAL ELETR|NATUREZA DA OPERA|CALCULO DO IMPOSTO|"
     r"DESTINATARIO ?/ ?REMETENTE|CHAVE DE ACESSO"
+)
+# DANFE de verdade (NF-e). O PDF da NFS-e se chama DANFSe e também é "documento auxiliar"
+RE_DANFE_FORTE = re.compile(r"\bDANFE\b|DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRONICA(?! DE SERVIC)")
+RE_PAG_NFSE = re.compile(
+    r"NFS-?E\b|DANFSE|NOTA FISCAL (ELETRONICA )?DE (PRESTACAO DE )?SERVICOS?|PRESTADOR DE SERVICOS?|TOMADOR DE SERVICOS?|"
+    r"\bTOMADOR\b|SERVICOS? DE (TELE)?COMUNICAC|PREFEITURA (MUNICIPAL|DO MUNICIPIO)|RPS\b"
 )
 RE_PAG_ANEXO = re.compile(
     r"RECIBO DO PAGADOR|COMPROVANTE (DE PAGAMENTO|PIX)|\bCOMPROVANTE\b.*\bPIX\b|FICHA DE COMPENSACAO|"
@@ -221,12 +228,27 @@ def _valor_abaixo(linhas, padrao: str) -> float | None:
     if not achado:
         return None
     ln, x0, x1 = achado
-    # só a 1ª palavra embaixo do rótulo: se ela não for um valor, o campo ficou ilegível
-    # (pegar a seguinte seria ler o valor da coluna vizinha)
-    for w in _palavras_abaixo(linhas, ln, x0)[:1]:
-        if w["x0"] > x1 + 40:
+    # A célula do valor vai do início do rótulo até o início do rótulo seguinte na mesma
+    # linha. O valor costuma estar alinhado à direita, longe do início do rótulo.
+    seguintes = sorted(w["x0"] for w in ln.palavras if w["x0"] > x1 + 1)
+    fim = x1
+    for x in seguintes:  # palavras coladas ainda são deste rótulo ("... DA NOTA FISCAL")
+        if x - fim > 6:
+            break
+        fim = next(w["x1"] for w in ln.palavras if w["x0"] == x)
+    prox_rotulo = next((x for x in seguintes if x > fim + 1), float("inf"))
+    for outra in linhas:
+        if outra.top <= ln.bottom - 1 or outra.top > ln.bottom + 20:
+            continue
+        for w in outra.palavras:
+            if w["x0"] < x0 - 3:  # começa antes do rótulo: é da célula da esquerda
+                continue
+            if w["x0"] >= prox_rotulo - 2:  # já é a célula da direita
+                break
+            # 1ª palavra da célula: se não for um valor, o campo ficou ilegível
+            return _dinheiro(w["text"])
+        if any(w["x1"] > x0 for w in outra.palavras):
             return None
-        return _dinheiro(w["text"])
     return None
 
 
@@ -415,13 +437,20 @@ def _itens_por_linha(linhas: list[Linha]) -> list[dict]:
             }
             # CFOP: 4 dígitos logo depois do NCM (antes dele pode vir o CST, com 3)
             # (a borda da tabela às vezes vira um "1" grudado: "15102")
-            i_cfop = next((i for i, t in enumerate(depois[:4]) if re.fullmatch(r"[1lI]?\d{4}", t)), None)
+            # (antes do CFOP pode vir CST com 3 dígitos ou CSOSN com 4, como "0102": o CFOP começa com 1-7)
+            i_cfop = next((i for i, t in enumerate(depois[:4]) if re.fullmatch(r"[1lI]?[1-7]\d{3}", t)
+                           and not (len(t) == 4 and i + 1 < len(depois) and re.fullmatch(r"[1-7]\d{3}", depois[i + 1]))), None)
+            if i_cfop is None:
+                i_cfop = next((i for i, t in enumerate(depois[:4]) if re.fullmatch(r"[1lI]?\d{4}", t)), None)
             resto = depois[i_cfop + 1 :] if i_cfop is not None else depois
             if i_cfop is not None:
                 item["cfop"] = depois[i_cfop][-4:]
             if resto and RE_UNIDADE.match(_norm(resto[0])):
                 item["unidade"] = resto[0].upper()
                 resto = resto[1:]
+            # a quantidade pode vir inteira ("12"); os demais valores têm vírgula
+            if resto and re.fullmatch(r"\d{1,6}", resto[0].strip(LIXO_OCR)):
+                resto = [resto[0].strip(LIXO_OCR) + ",0", *resto[1:]]
             nums = [n for n in (_num_token(t) for t in resto) if n is not None]
             if len(nums) >= 3 and i_cfop is not None:
                 qtd, unit, total = nums[0], nums[1], nums[2]
@@ -449,10 +478,12 @@ def _itens_por_linha(linhas: list[Linha]) -> list[dict]:
 
 
 def _ler_itens(pag: Pagina) -> list[dict]:
+    """Tenta as duas leituras da tabela e fica com a mais completa (no empate: colunas
+    no PDF digital, que traz mais campos; estrutura da linha no OCR)."""
     linhas = _agrupar_linhas(pag.palavras, pag.tolerancia)
-    if pag.ocr:
-        return _itens_por_linha(linhas) or _itens_por_colunas(pag, linhas)
-    return _itens_por_colunas(pag, linhas) or _itens_por_linha(linhas)
+    por_linha, por_colunas = _itens_por_linha(linhas), _itens_por_colunas(pag, linhas)
+    preferida, outra = (por_linha, por_colunas) if pag.ocr else (por_colunas, por_linha)
+    return outra if _itens_completos(outra) > _itens_completos(preferida) else preferida
 
 
 def _lote_validade(item: dict) -> None:
@@ -553,6 +584,16 @@ def _chave_no_texto(texto: str, tolerante: bool = False) -> str | None:
         chave = so_digitos(m.group(1))
         if chave_valida(chave):
             return chave
+    # chave grudada em outros números ou com hífens ("35-2504-1042 8815 ..."): testa cada
+    # janela de 44 dígitos da sequência e só aceita a que passa no dígito verificador
+    # e tem UF e modelo (55/65) plausíveis
+    for m in re.finditer(r"\d[\d .\-/]{42,90}\d", texto):
+        dig = so_digitos(m.group())
+        for seq in (dig, dig[::-1]):  # de trás para frente: página gerada rotacionada
+            for i in range(len(seq) - 43):
+                chave = seq[i : i + 44]
+                if chave[20:22] in ("55", "65") and chave[:2] in UF_POR_CODIGO and chave_valida(chave):
+                    return chave
     return None
 
 
@@ -637,13 +678,29 @@ def _ler_nota(paginas: list[Pagina], chave: str | None) -> dict:
         modelo, uf = "55", ""
         bloco_emit = _linhas_entre(linhas, r"IDENTIFICACAO DO EMITENTE|DANFE", (r"DESTINATARIO ?/ ?REMETENTE",))
         cands = _cnpjs_validos(" ".join(ln.texto for ln in bloco_emit))
+        if not cands:
+            # sem o quadro do emitente: o CNPJ válido que não é do destinatário nem da transportadora
+            # (em alguns modelos o destinatário vem antes do emitente na ordem do texto)
+            outros = set()
+            for inicio, fins in ((r"DESTINATARIO ?/ ?REMETENTE", (r"CALCULO DO IMPOSTO", r"FATURA", r"DUPLICATA")),
+                                 (r"TRANSPORTADOR", (r"DADOS DOS? PRODUTO", r"CALCULO DO ISSQN"))):
+                outros |= set(_cnpjs_validos(" ".join(ln.texto for ln in _linhas_entre(linhas, inicio, fins))))
+            cands = [c for c in _cnpjs_validos(texto_corrido) if c not in outros][:1]
         emit_cnpj = cands[-1] if cands else ""
 
     # Nome do emitente: canhoto "RECEBEMOS DE <EMITENTE> OS PRODUTOS..."
     emit_nome = ""
-    m = re.search(r"RE[CG]E\w{1,3}MOS DE\s+(.+?)\s+OS\s+PRODUTOS", texto_corrido, re.IGNORECASE)
+    m = re.search(r"RE[CG]E\w{1,3}MOS DE\s*:?\s+(.+?)\s+OS\s+PRODUTOS", texto_corrido, re.IGNORECASE)
     if m:
         emit_nome = m.group(1).strip()
+    else:
+        # sem canhoto: o nome costuma estar na mesma linha de "DANFE", à esquerda
+        ln_danfe = next((ln for ln in linhas if re.search(r"\bDANFE\b", ln.texto_norm)), None)
+        if ln_danfe:
+            antes = ln_danfe.texto[: ln_danfe.texto_norm.find("DANFE")].strip(" -|")
+            if (re.search(r"[A-Za-zÀ-ÿ]{2,}.*\s.*[A-Za-zÀ-ÿ]{2,}", antes) and not RE_EH_ROTULO.match(_norm(antes))
+                    and not re.search(r"IDENTIFICACAO|EMITENTE|DOCUMENTO|AUXILIAR", _norm(antes))):
+                emit_nome = antes
 
     data_emissao = _data_iso(_texto_abaixo(linhas, r"DATA (DA|DE) EMISSAO"))
     if not data_emissao:
@@ -668,10 +725,22 @@ def _ler_nota(paginas: list[Pagina], chave: str | None) -> dict:
     dest_nome = _texto_abaixo(linhas, r"NOME ?/? ?RAZAO SOCIAL")
     # o 2º "NOME/RAZÃO SOCIAL" costuma ser o do destinatário; o 1º pode ser do transportador
     dest_doc = ""
-    bloco_dest = _linhas_entre(linhas, r"DESTINATARIO ?/ ?REMETENTE", (r"CALCULO DO IMPOSTO", r"FATURA", r"DUPLICATA"))
+    bloco_dest = _linhas_entre(linhas, r"DESTINATARIO ?/? ?REMETENTE", (r"CALCULO DO IMPOSTO", r"FATURA", r"DUPLICATA"))
+    if not bloco_dest:
+        # sem o título do quadro: começa no 1º "NOME/RAZÃO SOCIAL" (o do destinatário vem antes
+        # do da transportadora)
+        nome = _achar_rotulo(linhas, r"NOME ?/? ?RAZAO SOCIAL")
+        if nome:
+            bloco_dest = []
+            for ln in linhas:
+                if ln.top < nome[0].top:
+                    continue
+                if ln is not nome[0] and re.search(r"CALCULO DO IMPOSTO|BASE DE CALC|FATURA|DUPLICATA", ln.texto_norm):
+                    break
+                bloco_dest.append(ln)
     if bloco_dest:
         dest_nome = _texto_abaixo(bloco_dest, r"NOME ?/? ?RAZAO SOCIAL") or dest_nome
-        dest_doc = so_digitos(_texto_abaixo(bloco_dest, r"CNPJ ?/ ?CPF"))
+        dest_doc = so_digitos(_texto_abaixo(bloco_dest, r"CNPJ ?/ ?CPF|CPF ?/ ?CNPJ"))
         if len(dest_doc) == 14 and not cnpj_valido(dest_doc):
             dest_doc = ""
         if not dest_doc:
@@ -769,12 +838,18 @@ def _notas_das_paginas(paginas: list[Pagina]) -> tuple[list[dict], int]:
             grupos.append((None, [p]))
 
     if grupos[0][0] is None:
+        texto_todo = " ".join(p.texto_norm for p in paginas)
+        if not RE_DANFE_FORTE.search(texto_todo) and RE_PAG_NFSE.search(texto_todo):
+            raise NaoEhNota(
+                "Este PDF é de uma nota de serviço (NFS-e). O sistema lê apenas notas de materiais (NF-e)."
+            )
         if not any(RE_PAG_DANFE.search(p.texto_norm) for p in paginas):
             if anexos and len(anexos) == len(paginas):
                 raise NaoEhNota("Este PDF parece ser um boleto ou comprovante de pagamento, não uma DANFE.")
             raise ErroLeitura("Não encontramos a chave de acesso (44 dígitos) neste PDF. Ele é mesmo uma DANFE?")
-        if not paginas[0].ocr:
+        if not paginas[0].ocr and not RE_DANFE_FORTE.search(texto_todo):
             raise ErroLeitura("Não encontramos a chave de acesso (44 dígitos) neste PDF.")
+        # DANFE sem a chave em texto: segue com a chave provisória (CNPJ + série + número)
     return [_ler_nota(pags, chave) for chave, pags in grupos], len(anexos)
 
 
@@ -858,7 +933,12 @@ def ler_pdf(conteudo: bytes) -> list[dict]:
         if len(pdf.pages) > 300:
             raise ErroLeitura("PDF com mais de 300 páginas. Divida o arquivo em partes menores.")
         textos = [(p.extract_text() or "") for p in pdf.pages]
-        if any(len(t.strip()) >= 40 for t in textos):
+        # fontes sem mapeamento de caracteres viram "(cid:12)": texto inútil, tratar como imagem
+        def legivel(t: str) -> bool:
+            letras = len(re.findall(r"[A-Za-zÀ-ÿ]", re.sub(r"\(cid:\d+\)", "", t)))
+            return letras >= 20 and t.count("(cid:") < letras
+
+        if any(legivel(t) for t in textos):
             paginas = [_pagina_pdf(p, t) for p, t in zip(pdf.pages, textos)]
         else:
             paginas = None

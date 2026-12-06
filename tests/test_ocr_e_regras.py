@@ -259,3 +259,67 @@ def test_aba_controle_no_formato_da_planilha_de_controle(monkeypatch):
     assert dict(zip(cab, linhas[81]))["Dt Venc"] == datetime(2026, 12, 4)
     s = dict(zip(cab, linhas[82]))
     assert s["Dt Venc"] == datetime(2026, 12, 7) and "estimado" in s["Observação"] and "escaneado" in s["Observação"]
+
+
+@pytest.mark.parametrize("xml", [
+    b"<xmlNfpse><numeroAEDF>1</numeroAEDF><numeroSerie>2</numeroSerie></xmlNfpse>",
+    b"<RetornoConsulta><Cabecalho/><NFe/></RetornoConsulta>",
+    b"<NFe><Assinatura>x</Assinatura><ChaveNFe><NumeroNFe>1</NumeroNFe></ChaveNFe></NFe>",
+    b"<nfe><NotaFiscal/></nfe>",
+    b"<ConsultarNfseResposta><ListaNfse/></ConsultarNfseResposta>",
+    b"<CompNfse><Nfse/></CompNfse>",
+    b"<Nfse><InfNfse/></Nfse>",
+])
+def test_nfse_e_reconhecida_e_recusada_com_mensagem_clara(xml):
+    with pytest.raises(NaoEhNota, match="nota de serviço"):
+        ler_xml(xml)
+
+
+# ------------------------------------------------------------------ casos vistos em notas reais
+def test_chave_com_hifens_grudada_em_outros_numeros():
+    chave = montar_chave(numero=4321)
+    texto = f"Chave: 12-{chave[:4]}-{chave[4:8]} " + " ".join(chave[i:i + 4] for i in range(8, 44, 4)) + " 99"
+    assert danfe_pdf._chave_no_texto(texto) == chave
+
+
+def _linhas(*textos):
+    palavras = []
+    for y, texto in enumerate(textos):
+        x = 10
+        for t in texto.split():
+            palavras.append({"text": t, "x0": x, "x1": x + 5 * len(t), "top": 100 + 12 * y, "bottom": 108 + 12 * y})
+            x += 5 * len(t) + 4
+    return danfe_pdf._agrupar_linhas(palavras)
+
+
+def test_item_com_csosn_e_quantidade_inteira():
+    linhas = _linhas(
+        "DADOS DOS PRODUTOS / SERVIÇOS",
+        "ABC12-34 PARAFUSO SEXTAVADO 25MM 73181500 0102 5102 UNI 12 10,50 126,00 0,00 0,00 0,00",
+    )
+    [it] = danfe_pdf._itens_por_linha(linhas)
+    assert (it["cfop"], it["unidade"], it["quantidade"], it["valor_unitario"], it["valor_total"]) == (
+        "5102", "UNI", 12.0, 10.5, 126.0)
+
+
+def test_pdf_de_nfse_e_recusado_com_mensagem_clara():
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for y, t in enumerate(["PREFEITURA MUNICIPAL DE EXEMPLO", "NOTA FISCAL ELETRÔNICA DE SERVIÇOS - NFS-e",
+                           "PRESTADOR DE SERVIÇOS: EMPRESA X", "TOMADOR DE SERVIÇOS: EMPRESA Y",
+                           "VALOR TOTAL DA NOTA R$ 1.000,00"]):
+        c.drawString(40, 800 - 20 * y, t)
+    c.save()
+    with pytest.raises(NaoEhNota, match="nota de serviço"):
+        ler_pdf(buf.getvalue())
+
+
+def test_numero_com_ponto_e_chave_invertida():
+    assert danfe_pdf.RE_NUMERO_NF.search("NF-e N°. 12.345 SÉRIE 1").group(1) == "12.345"
+    chave = montar_chave(numero=77)
+    assert danfe_pdf._chave_no_texto(" ".join(chave[::-1][i:i + 4] for i in range(0, 44, 4))) == chave
+
+
+def test_nota_de_telecomunicacao_e_servico():
+    assert danfe_pdf.RE_PAG_NFSE.search("NOTA FISCAL DE SERVICOS DE TELECOMUNICACAO DADOS DO TOMADOR")
+    assert not danfe_pdf.RE_PAG_NFSE.search("DANFE DESTINATARIO / REMETENTE CALCULO DO ISSQN")

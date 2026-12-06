@@ -141,8 +141,21 @@ def ler_xml(conteudo: bytes) -> dict:
     raiz = _local(root.tag)
     if raiz in {"procEventoNFe", "evento", "envEvento", "retEnvEvento"}:
         raise NaoEhNota("Este XML é um evento (cancelamento, carta de correção etc.), não uma nota fiscal.")
-    if raiz in {"cteProc", "CTe", "mdfeProc", "MDFe", "CFe", "nfseProc", "CompNfse"}:
+    if raiz in {"cteProc", "CTe"}:
+        raise NaoEhNota("Este XML é um conhecimento de transporte (CT-e), não uma nota de materiais.")
+    if raiz in {"mdfeProc", "MDFe", "CFe"}:
         raise NaoEhNota(f"Este XML não é uma NF-e de materiais (tipo: {raiz}).")
+    # NFS-e (serviços): cada prefeitura tem seu formato. A de São Paulo também se chama
+    # "NFe", mas tem ChaveNFe/DataEmissaoNFe em vez de infNFe.
+    filhos = {_local(c.tag) for c in root if isinstance(c.tag, str)}
+    if (
+        "nfs" in raiz.lower()
+        or raiz in {"RetornoConsulta", "CompNfse", "ConsultarNfseResposta", "xmlNfpse"}
+        or (raiz.lower() == "nfe" and filhos & {"ChaveNFe", "NotaFiscal", "DataEmissaoNFe"})
+    ):
+        raise NaoEhNota(
+            "Este XML é de uma nota de serviço (NFS-e). O sistema lê apenas notas de materiais (NF-e)."
+        )
 
     if raiz == "nfeProc":
         nfe = _find(root, "NFe")
