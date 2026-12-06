@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.formula.translate import Translator
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .config import settings
 from .parsers.common import eh_provisoria, formatar_cnpj_cpf, so_digitos
 
 MOEDA = '"R$" #,##0.00'
@@ -148,6 +149,71 @@ def _escrever(ws, linha: int, valores: list, colunas) -> None:
         cel = ws.cell(row=linha, column=c, value=v if v != "" else None)
         if col[2]:
             cel.number_format = col[2]
+
+
+# ------------------------------------------------------------ aba no formato da planilha de controle
+# Mesmos nomes e mesma ordem das colunas K..Z da aba "#NFs#" da planilha de controle
+# (de "Envio Pgto." a "Observação"), para conferir e copiar sem redigitar.
+CNPJ_NUM = "00000000000000"
+
+
+def _int(v):
+    v = str(v or "").strip()
+    return int(v) if v.isdigit() else (v or None)
+
+
+def _vencimento(d: dict) -> tuple[datetime | None, str]:
+    dups = sorted(_dt(x.get("vencimento")) for x in d.get("duplicatas") or [] if _dt(x.get("vencimento")))
+    if dups:
+        obs = f"{len(dups)} parcelas: " + ", ".join(f"{x:%d/%m/%Y}" for x in dups) if len(dups) > 1 else ""
+        return dups[0], obs
+    emissao = _dt(d.get("data_emissao"))
+    if not emissao:
+        return None, ""
+    venc = emissao.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=settings.vencimento_dias)
+    if venc.weekday() >= 5:  # sábado/domingo -> segunda
+        venc += timedelta(days=7 - venc.weekday())
+    return venc, f"Vencimento estimado (emissão + {settings.vencimento_dias} dias)"
+
+
+def _linha_controle(n: dict) -> list:
+    d = n["dados"]
+    emissao = _dt(d.get("data_emissao"))
+    receb = n.get("importado_em")
+    receb = receb.replace(hour=0, minute=0, second=0, microsecond=0) if isinstance(receb, datetime) else None
+    venc, obs = _vencimento(d)
+    if n["origem"] == "OCR":
+        obs = "; ".join(x for x in (obs, "lida de PDF escaneado: conferir") if x)
+    dest = so_digitos(d["destinatario"].get("cnpj_cpf", ""))
+    emit = so_digitos(d["emitente"].get("cnpj_cpf", ""))
+    return [
+        None,                                              # Envio Pgto.
+        settings.empresas.get(dest),                       # Emp
+        int(dest) if dest else None,                       # ERP2 (CNPJ do tomador/destinatário)
+        None,                                              # RC
+        _int(d.get("contrato")),                           # ID do Ctr
+        _int(d.get("pedido_compra")),                      # Pedido
+        int(emit) if emit else None,                       # CNPJ (fornecedor)
+        d["emitente"].get("nome"),                         # Razão Social
+        _int(d.get("numero")),                             # NF
+        emissao.replace(hour=0, minute=0, second=0) if emissao else None,  # Data NF
+        receb,                                             # Data Receb. NF
+        (receb - emissao.replace(hour=0, minute=0, second=0)).days if receb and emissao else None,
+        None,                                              # Qtde dias na Gestão
+        venc,                                              # Dt Venc
+        _num(d["totais"].get("valor_total")),              # Valor NF
+        obs or None,                                       # Observação
+    ]
+
+
+COLS_CONTROLE = [
+    ("Envio Pgto.", None, DATA, 11), ("Emp", None, None, 7), ("ERP2", None, CNPJ_NUM, 16),
+    ("RC", None, None, 10), ("ID do Ctr", None, "0", 12), ("Pedido", None, "0", 12),
+    ("CNPJ", None, CNPJ_NUM, 16), ("Razão Social", None, None, 34), ("NF", None, "0", 10),
+    ("Data NF", None, DATA, 11), ("Data Receb. NF", None, DATA, 11), ("Emissão x Receb", None, "0", 9),
+    ("Qtde dias na Gestão", None, None, 9), ("Dt Venc", None, DATA, 11), ("Valor NF", None, MOEDA, 14),
+    ("Observação", None, None, 40),
+]
 
 
 # ------------------------------------------------------------ colunas do usuário
@@ -290,6 +356,12 @@ def gerar_planilha(
     _finalizar_aba(ws_n, len(COLS_NOTAS) + len(extras["colunas"]), li_n)
     _finalizar_aba(ws_i, len(COLS_ITENS), li_i)
     _finalizar_aba(ws_d, len(cols_dup), li_d)
+
+    ws_c = wb.create_sheet("Controle (#NFs#)")
+    _cabecalho(ws_c, COLS_CONTROLE)
+    for li, n in enumerate(notas, 2):
+        _escrever(ws_c, li, _linha_controle(n), COLS_CONTROLE)
+    _finalizar_aba(ws_c, len(COLS_CONTROLE), len(notas) + 1)
 
     if ocorrencias is not None:
         ws_o = wb.create_sheet("Ocorrências")

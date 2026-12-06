@@ -98,7 +98,7 @@ def test_planilha():
         notas.append({"chave": d["chave"], "origem": "XML", "importado_por": "Teste", "importado_em": None, "dados": d})
     conteudo = gerar_planilha(notas, [{"arquivo": "a.xml", "status": "Lida", "mensagem": "ok"}])
     wb = load_workbook(io.BytesIO(conteudo))
-    assert wb.sheetnames == ["Notas", "Itens", "Duplicatas (cobrança)", "Ocorrências"]
+    assert wb.sheetnames == ["Notas", "Itens", "Duplicatas (cobrança)", "Controle (#NFs#)", "Ocorrências"]
     assert wb["Notas"].max_row >= 3
     assert wb["Itens"].max_row == 1 + 6
     assert wb["Itens"]["H2"].value == "CIMENTO CP II-F-32 SACO 50KG"

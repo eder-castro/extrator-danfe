@@ -63,6 +63,16 @@ class Settings:
     max_pendentes_por_usuario: int = int(os.getenv("MAX_PENDENTES_POR_USUARIO", "5000"))
     max_file_mb: int = int(os.getenv("MAX_FILE_MB", "25"))
 
+    # Aba "Controle (#NFs#)": vencimento estimado quando a nota não traz duplicatas
+    # (emissão + N dias; sábado/domingo passa para segunda) e sigla da empresa (coluna Emp)
+    # pelo CNPJ do destinatário, no formato "CNPJ=SIGLA, CNPJ=SIGLA"
+    vencimento_dias: int = int(os.getenv("VENCIMENTO_DIAS", "28"))
+    empresas: dict = {
+        "".join(c for c in k if c.isdigit()): v.strip()
+        for k, _, v in (p.partition("=") for p in os.getenv("EMPRESAS", "").split(","))
+        if v.strip()
+    }
+
     data_dir: Path = Path(os.getenv("DATA_DIR", "./data")).resolve()
     database_url: str = os.getenv("DATABASE_URL", "")
 

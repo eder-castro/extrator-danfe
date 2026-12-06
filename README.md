@@ -35,6 +35,11 @@ Web app para extrair dados de **notas fiscais de materiais (NF-e)** para uma **p
 - **Pedido e contrato da empresa** (10 dígitos, prefixos em `PREFIXOS_PEDIDO` / `PREFIXOS_CONTRATO`)
   são achados mesmo quando o fornecedor os escreve só nas informações complementares ou na descrição.
 - A aba Notas mostra de **qual arquivo** veio cada nota (inclusive o caminho na pasta do OneDrive).
+- Aba **"Controle (#NFs#)"**: as notas já no formato da planilha de controle (mesmos nomes e ordem
+  das colunas, de "Envio Pgto." a "Observação"): Emp (pela sigla configurada em `EMPRESAS`), CNPJ do
+  tomador, contrato, pedido, fornecedor, NF, datas de emissão e de recebimento, vencimento e valor.
+  O vencimento é a 1ª duplicata; sem duplicatas, é estimado em emissão + 28 dias (`VENCIMENTO_DIAS`),
+  passando para segunda-feira se cair no fim de semana, com aviso na Observação.
 - Eventos (cancelamento, carta de correção), CT-e, NFS-e etc. são ignorados, com aviso.
 
 ### PDF escaneado (OCR)

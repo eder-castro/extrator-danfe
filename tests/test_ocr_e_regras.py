@@ -229,3 +229,33 @@ def test_pedido_e_contrato_pelos_prefixos():
     xml = {"pedido_compra": "PC-77", "contrato": "CT-1", "info_complementar": "4500123456"}
     completar_pedido_e_contrato(xml)
     assert (xml["pedido_compra"], xml["contrato"]) == ("PC-77", "CT-1")  # o campo próprio prevalece
+
+
+# ------------------------------------------------------------------ aba no formato do controle
+def test_aba_controle_no_formato_da_planilha_de_controle(monkeypatch):
+    from datetime import datetime
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "empresas", {"98765432000198": "CB"})
+    com_dup = _nota(80, "2026-11-05T10:00:00")  # XML com 2 duplicatas
+    com_dup["importado_em"] = datetime(2026, 11, 9, 15, 0)
+    com_dup["dados"]["contrato"] = "4700012345"
+    sem_dup = _nota(81, "2026-11-06T10:00:00")  # 06/11 + 28 dias = 04/12 (sexta)
+    sem_dup["dados"]["duplicatas"] = []
+    sabado = _nota(82, "2026-11-07T10:00:00")  # 07/11 + 28 = 05/12 (sábado) -> 07/12 (segunda)
+    sabado["dados"]["duplicatas"] = []
+    sabado["origem"] = "OCR"
+    ws = load_workbook(io.BytesIO(gerar_planilha([com_dup, sem_dup, sabado])))["Controle (#NFs#)"]
+    cab = [c.value for c in ws[1]]
+    assert cab[:2] == ["Envio Pgto.", "Emp"] and cab[-3:] == ["Dt Venc", "Valor NF", "Observação"]
+    linhas = {ws.cell(row=r, column=cab.index("NF") + 1).value: [c.value for c in ws[r]] for r in range(2, ws.max_row + 1)}
+    v = dict(zip(cab, linhas[80]))
+    assert v["Emp"] == "CB" and v["ERP2"] == 98765432000198 and v["CNPJ"] == 12345678000195
+    assert v["ID do Ctr"] == 4700012345 and v["Data Receb. NF"] == datetime(2026, 11, 9)
+    assert v["Emissão x Receb"] == 4 and v["Valor NF"] == pytest.approx(3829.99)
+    assert v["Dt Venc"] == min(datetime.fromisoformat(d["vencimento"]) for d in com_dup["dados"]["duplicatas"])
+    assert "2 parcelas" in v["Observação"]
+    assert dict(zip(cab, linhas[81]))["Dt Venc"] == datetime(2026, 12, 4)
+    s = dict(zip(cab, linhas[82]))
+    assert s["Dt Venc"] == datetime(2026, 12, 7) and "estimado" in s["Observação"] and "escaneado" in s["Observação"]
