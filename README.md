@@ -18,7 +18,7 @@ Web app para extrair dados de **notas fiscais de materiais (NF-e)** para uma **p
 
 | Origem | Confiabilidade | Dados |
 |---|---|---|
-| **XML** (recomendado) | 100% | Tudo: emitente, destinatário, totais e impostos, cada item (código, descrição, NCM, CFOP, unidade, quantidade, valores, ICMS/IPI/PIS/COFINS, pedido), transporte, parcelas, protocolo |
+| **XML** (recomendado) | 100% | Tudo: emitente, destinatário, totais e impostos, cada item (código, descrição, NCM, CFOP, unidade, quantidade, valores, ICMS/IPI/PIS/COFINS, IBS/CBS da reforma tributária, pedido), transporte, parcelas, forma de pagamento, protocolo |
 | **PDF (DANFE)** | Muito boa | Chave de acesso (validada), número, série, CNPJ e nome do emitente, destinatário, datas, natureza, totais, duplicatas, informações complementares, protocolo e a tabela de itens |
 | **PDF escaneado** | Depende da nitidez | O mesmo do PDF, lido por OCR. A chave sai do **código de barras** da DANFE, que costuma funcionar mesmo em scans ruins |
 

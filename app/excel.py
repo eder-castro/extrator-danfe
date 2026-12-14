@@ -37,6 +37,15 @@ def _chave(n) -> str:
     return "(ilegível no scan)" if eh_provisoria(n["chave"]) else n["chave"]
 
 
+def _pagamento(d: dict) -> str:
+    """Ex.: "À vista - Dinheiro", "A prazo - Boleto bancário"."""
+    partes = []
+    for p in d.get("pagamentos") or []:
+        quando = {True: "À vista", False: "A prazo"}.get(p.get("a_vista"), "")
+        partes.append(" - ".join(x for x in (quando, p.get("forma") or "") if x))
+    return "; ".join(dict.fromkeys(x for x in partes if x))
+
+
 def _num(v):
     return float(v) if isinstance(v, (int, float)) else None
 
@@ -74,6 +83,10 @@ COLS_NOTAS = [
     ("Valor PIS", lambda n, d: _num(d["totais"].get("valor_pis")), MOEDA, 12),
     ("Valor COFINS", lambda n, d: _num(d["totais"].get("valor_cofins")), MOEDA, 12),
     ("VALOR TOTAL DA NOTA", lambda n, d: _num(d["totais"].get("valor_total")), MOEDA, 16),
+    ("IBS", lambda n, d: _num(d["totais"].get("valor_ibs")), MOEDA, 10),
+    ("CBS", lambda n, d: _num(d["totais"].get("valor_cbs")), MOEDA, 10),
+    ("Total c/ IBS e CBS", lambda n, d: _num(d["totais"].get("valor_total_com_ibs_cbs")), MOEDA, 14),
+    ("Pagamento", lambda n, d: _pagamento(d), None, 22),
     ("Modalidade frete", lambda n, d: (d.get("transporte") or {}).get("modalidade_frete"), None, 18),
     ("Transportadora", lambda n, d: (d.get("transporte") or {}).get("transportadora_nome"), None, 26),
     ("Peso bruto (kg)", lambda n, d: _num((d.get("transporte") or {}).get("peso_bruto")), "#,##0.000", 11),
@@ -121,6 +134,8 @@ COLS_ITENS = [
     ("Valor IPI", lambda n, d, i: _num(i.get("ipi_valor")), MOEDA, 11),
     ("Valor PIS", lambda n, d, i: _num(i.get("pis_valor")), MOEDA, 10),
     ("Valor COFINS", lambda n, d, i: _num(i.get("cofins_valor")), MOEDA, 10),
+    ("Valor IBS", lambda n, d, i: _num(i.get("ibs_valor")), MOEDA, 10),
+    ("Valor CBS", lambda n, d, i: _num(i.get("cbs_valor")), MOEDA, 10),
     ("Pedido", lambda n, d, i: i.get("pedido"), "@", 12),
     ("Info. adicional produto", lambda n, d, i: i.get("info_adicional"), None, 30),
     ("Lido de", lambda n, d, i: n["origem"], None, 8),
@@ -170,6 +185,10 @@ def _vencimento(d: dict) -> tuple[datetime | None, str]:
     emissao = _dt(d.get("data_emissao"))
     if not emissao:
         return None, ""
+    pags = d.get("pagamentos") or []
+    if pags and all(p.get("a_vista") for p in pags):
+        formas = ", ".join(dict.fromkeys(p.get("forma") for p in pags if p.get("forma")))
+        return emissao.replace(hour=0, minute=0, second=0, microsecond=0), "Pago à vista" + (f" ({formas})" if formas else "")
     venc = emissao.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=settings.vencimento_dias)
     if venc.weekday() >= 5:  # sábado/domingo -> segunda
         venc += timedelta(days=7 - venc.weekday())

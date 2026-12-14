@@ -323,3 +323,43 @@ def test_numero_com_ponto_e_chave_invertida():
 def test_nota_de_telecomunicacao_e_servico():
     assert danfe_pdf.RE_PAG_NFSE.search("NOTA FISCAL DE SERVICOS DE TELECOMUNICACAO DADOS DO TOMADOR")
     assert not danfe_pdf.RE_PAG_NFSE.search("DANFE DESTINATARIO / REMETENTE CALCULO DO ISSQN")
+
+
+# ------------------------------------------------------------------ reforma tributária e pagamento
+def _xml_2026(numero: int) -> bytes:
+    """NF-e no layout de 2026: IBS/CBS, forma de pagamento à vista e nItem como elemento."""
+    _, xml = gerar_xml(numero=numero)
+    xml = xml.replace(b'<det nItem="1">', b"<det><nItem>1</nItem>", 1)
+    xml = xml.replace(
+        b"</imposto>",
+        b"<IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vBC>83.34</vBC>"
+        b"<vIBS>0.08</vIBS><gCBS><pCBS>0.9000</pCBS><vCBS>0.75</vCBS></gCBS></gIBSCBS></IBSCBS></imposto>", 1)
+    xml = xml.replace(
+        b"</ICMSTot></total>",
+        b"</ICMSTot><IBSCBSTot><vBCIBSCBS>83.34</vBCIBSCBS><gIBS><vIBS>0.08</vIBS></gIBS>"
+        b"<gCBS><vCBS>0.75</vCBS></gCBS></IBSCBSTot><vNFTot>3830.82</vNFTot></total>", 1)
+    xml = xml.replace(b"<cobr>", b"<pag><detPag><indPag>0</indPag><tPag>01</tPag><vPag>3829.99</vPag></detPag></pag><cobr>", 1)
+    return xml
+
+
+def test_xml_2026_ibs_cbs_pagamento_e_nitem_elemento():
+    d = ler_xml(_xml_2026(90))
+    assert d["itens"][0]["n_item"] == 1
+    assert (d["itens"][0]["ibs_valor"], d["itens"][0]["cbs_valor"]) == (0.08, 0.75)
+    t = d["totais"]
+    assert (t["valor_ibs"], t["valor_cbs"], t["valor_total_com_ibs_cbs"]) == (0.08, 0.75, 3830.82)
+    assert d["pagamentos"] == [{"forma": "Dinheiro", "a_vista": True, "valor": 3829.99}]
+
+
+def test_controle_pagamento_a_vista_vence_na_emissao():
+    from datetime import datetime
+
+    d = ler_xml(_xml_2026(91))
+    d["duplicatas"] = []
+    n = {"chave": d["chave"], "origem": "XML", "importado_por": "x", "importado_em": None, "dados": d}
+    wb = load_workbook(io.BytesIO(gerar_planilha([n])))
+    notas = dict(zip([c.value for c in wb["Notas"][1]], [c.value for c in wb["Notas"][2]]))
+    assert notas["Pagamento"] == "À vista - Dinheiro" and notas["Total c/ IBS e CBS"] == 3830.82
+    ctl = dict(zip([c.value for c in wb["Controle (#NFs#)"][1]], [c.value for c in wb["Controle (#NFs#)"][2]]))
+    emissao = datetime.fromisoformat(d["data_emissao"]).replace(hour=0, minute=0, second=0)
+    assert ctl["Dt Venc"] == emissao and ctl["Observação"] == "Pago à vista (Dinheiro)"

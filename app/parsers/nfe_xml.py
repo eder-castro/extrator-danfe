@@ -78,6 +78,16 @@ def _primeiro_grupo(el):
     return None
 
 
+FORMA_PAGAMENTO = {
+    "01": "Dinheiro", "02": "Cheque", "03": "Cartão de crédito", "04": "Cartão de débito",
+    "05": "Crédito loja", "10": "Vale alimentação", "11": "Vale refeição", "12": "Vale presente",
+    "13": "Vale combustível", "15": "Boleto bancário", "16": "Depósito bancário", "17": "PIX",
+    "18": "Transferência bancária", "19": "Programa de fidelidade", "20": "PIX (estático)",
+    "21": "Crédito em loja", "22": "Pagamento eletrônico não informado", "90": "Sem pagamento",
+    "99": "Outros",
+}
+
+
 def _ler_item(det) -> dict:
     prod = _find(det, "prod")
     imposto = _find(det, "imposto")
@@ -96,7 +106,8 @@ def _ler_item(det) -> dict:
         return " / ".join(dict.fromkeys(v for v in vals if v))
 
     return {
-        "n_item": int(det.get("nItem", "0") or 0),
+        # normalmente atributo <det nItem="1">; alguns emissores mandam como elemento
+        "n_item": int(det.get("nItem") or _txt(det, "nItem") or 0),
         "codigo": _txt(prod, "cProd"),
         "ean": _txt(prod, "cEAN") if _txt(prod, "cEAN") != "SEM GTIN" else "",
         "descricao": _txt(prod, "xProd"),
@@ -126,6 +137,11 @@ def _ler_item(det) -> dict:
         "cofins_aliquota": _num(cofins, "pCOFINS"),
         "cofins_valor": _num(cofins, "vCOFINS"),
         "info_adicional": _txt(det, "infAdProd"),
+        # reforma tributária (a partir de 2026): IBS e CBS por item
+        "ibscbs_cst": _txt(imposto, "IBSCBS/CST"),
+        "ibscbs_class_trib": _txt(imposto, "IBSCBS/cClassTrib"),
+        "ibs_valor": _num(imposto, "IBSCBS/gIBSCBS/vIBS"),
+        "cbs_valor": _num(imposto, "IBSCBS/gIBSCBS/gCBS/vCBS"),
         "lote": juntar("nLote"),
         "data_fabricacao": juntar("dFab", data=True),
         "data_validade": juntar("dVal", data=True),
@@ -209,6 +225,19 @@ def ler_xml(conteudo: bytes) -> dict:
     ]
 
     itens = [_ler_item(det) for det in _findall(inf, "det")]
+    for i, it in enumerate(itens, 1):
+        it["n_item"] = it["n_item"] or i
+
+    # forma de pagamento: à vista/a prazo e meio (dinheiro, boleto, PIX...)
+    pagamentos = [
+        {
+            "forma": FORMA_PAGAMENTO.get(_txt(p, "tPag"), _txt(p, "tPag")),
+            "a_vista": _txt(p, "indPag") == "0" if _txt(p, "indPag") else None,
+            "valor": _num(p, "vPag"),
+        }
+        for p in _findall(_find(inf, "pag"), "detPag")
+    ]
+    ibscbs = _find(inf, "total/IBSCBSTot")
 
     return {
         "origem": "XML",
@@ -255,6 +284,11 @@ def ler_xml(conteudo: bytes) -> dict:
             "valor_cofins": _num(tot, "vCOFINS"),
             "valor_outros": _num(tot, "vOutro"),
             "valor_total": _num(tot, "vNF"),
+            # reforma tributária: IBS/CBS e o total da nota somando os dois
+            "base_ibs_cbs": _num(ibscbs, "vBCIBSCBS"),
+            "valor_ibs": _num(ibscbs, "gIBS/vIBS"),
+            "valor_cbs": _num(ibscbs, "gCBS/vCBS"),
+            "valor_total_com_ibs_cbs": _num(inf, "total/vNFTot"),
         },
         "transporte": {
             "modalidade_frete": MODALIDADE_FRETE.get(_txt(transp, "modFrete"), _txt(transp, "modFrete")),
@@ -267,6 +301,7 @@ def ler_xml(conteudo: bytes) -> dict:
         "pedido_compra": _txt(compra, "xPed"),
         "contrato": _txt(compra, "xCont"),
         "duplicatas": duplicatas,
+        "pagamentos": pagamentos,
         "protocolo": protocolo,
         "situacao": situacao,
         "info_complementar": _txt(inf_adic, "infCpl"),
