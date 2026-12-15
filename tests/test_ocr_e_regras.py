@@ -363,3 +363,15 @@ def test_controle_pagamento_a_vista_vence_na_emissao():
     ctl = dict(zip([c.value for c in wb["Controle (#NFs#)"][1]], [c.value for c in wb["Controle (#NFs#)"][2]]))
     emissao = datetime.fromisoformat(d["data_emissao"]).replace(hour=0, minute=0, second=0)
     assert ctl["Dt Venc"] == emissao and ctl["Observação"] == "Pago à vista (Dinheiro)"
+
+
+def test_nome_no_quadro_do_emitente_e_protocolo_em_dados_da_nfe():
+    linhas = _linhas(
+        "IDENTIFICAÇÃO DO EMITENTE",
+        "DISTRIBUIDORA EXEMPLO DE PRODUTOS LTDA",
+        "RUA DAS FLORES, 100",
+    )
+    assert danfe_pdf._nome_no_quadro_emitente(linhas) == "DISTRIBUIDORA EXEMPLO DE PRODUTOS LTDA"
+    import re
+    texto = "Dados da NF-e VENDAS 135264190071903 05//1/20/26 11:11:56 Inscrição"
+    assert re.search(r"(?<!\d)(\d{15})\s*-?\s*[\d/]{8,12}\s+\d{2}:\d{2}", texto).group(1) == "135264190071903"

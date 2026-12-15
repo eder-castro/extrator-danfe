@@ -654,6 +654,32 @@ def _conferir_totais(totais: dict, itens: list[dict], duplicatas: list[dict], av
             )
 
 
+def _nome_no_quadro_emitente(linhas: list[Linha]) -> str:
+    """Nome na 1ª linha com texto logo abaixo de "IDENTIFICAÇÃO DO EMITENTE" (parte esquerda,
+    antes do quadro do DANFE/chave de acesso)."""
+    achado = _achar_rotulo(linhas, r"IDENTIFICACAO DO EMITENTE")
+    if not achado:
+        return ""
+    ln0, _, x1 = achado
+    for ln in linhas:
+        if ln.top <= ln0.bottom - 1 or ln.top > ln0.bottom + 70:
+            continue
+        # da esquerda para a direita, até o primeiro espaço grande (início do quadro da chave)
+        palavras = []
+        for w in ln.palavras:
+            if palavras and (w["x0"] - palavras[-1]["x1"] > 20 or re.fullmatch(r"\d{4,}", w["text"])):
+                break
+            palavras.append(w)
+        if not palavras or palavras[0]["x0"] > x1:
+            continue
+        texto = " ".join(w["text"] for w in palavras).strip(" -|")
+        if len(re.findall(r"[A-Za-zÀ-ÿ]{2,}", texto)) >= 2 and not re.search(
+            r"DOCUMENTO|AUXILIAR|ENTRADA|SAIDA|CHAVE", _norm(texto)
+        ):
+            return texto
+    return ""
+
+
 def _ler_nota(paginas: list[Pagina], chave: str | None) -> dict:
     pag = paginas[0]
     eh_ocr = any(p.ocr for p in paginas)
@@ -701,6 +727,8 @@ def _ler_nota(paginas: list[Pagina], chave: str | None) -> dict:
             if (re.search(r"[A-Za-zÀ-ÿ]{2,}.*\s.*[A-Za-zÀ-ÿ]{2,}", antes) and not RE_EH_ROTULO.match(_norm(antes))
                     and not re.search(r"IDENTIFICACAO|EMITENTE|DOCUMENTO|AUXILIAR", _norm(antes))):
                 emit_nome = antes
+    if not emit_nome:
+        emit_nome = _nome_no_quadro_emitente(linhas)
 
     data_emissao = _data_iso(_texto_abaixo(linhas, r"DATA (DA|DE) EMISSAO"))
     if not data_emissao:
@@ -721,6 +749,12 @@ def _ler_nota(paginas: list[Pagina], chave: str | None) -> dict:
     mp = RE_PROTOCOLO.search(trecho_prot) if trecho_prot else None
     if mp:
         protocolo = mp.group(1)
+    else:
+        # outros modelos ("Dados da NF-e"): 15 dígitos seguidos da data e hora da autorização
+        # (a data às vezes sai embaralhada no texto do PDF: "05//1/20/26")
+        mp = re.search(r"(?<!\d)(\d{15})\s*-?\s*[\d/]{8,12}\s+\d{2}:\d{2}", texto_corrido)
+        if mp:
+            protocolo = mp.group(1)
 
     dest_nome = _texto_abaixo(linhas, r"NOME ?/? ?RAZAO SOCIAL")
     # o 2º "NOME/RAZÃO SOCIAL" costuma ser o do destinatário; o 1º pode ser do transportador
