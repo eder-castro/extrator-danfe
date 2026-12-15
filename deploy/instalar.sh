@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Instala o Extrator de Notas numa VM Ubuntu nova (Oracle Cloud ou Google Cloud).
-# Uso:  bash instalar.sh https://github.com/USUARIO/REPO.git [dominio]
+# Uso:  bash instalar.sh https://github.com/eder-castro/extrator-danfe.git [dominio]
 set -euo pipefail
 
 REPO_URL="${1:?Uso: bash instalar.sh <url-do-repositorio> [dominio]}"

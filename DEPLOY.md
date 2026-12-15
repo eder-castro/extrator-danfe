@@ -35,8 +35,8 @@ Na página da instância, clique na **Subnet** → **Security Lists** → *Defau
 ### 3. Instalar
 ```bash
 ssh -i chave-privada.key ubuntu@IP_DA_VM
-curl -fsSLO https://raw.githubusercontent.com/USUARIO/REPO/main/deploy/instalar.sh
-bash instalar.sh https://github.com/USUARIO/REPO.git
+curl -fsSLO https://raw.githubusercontent.com/eder-castro/extrator-danfe/main/deploy/instalar.sh
+bash instalar.sh https://github.com/eder-castro/extrator-danfe.git
 ```
 O script instala o Docker, libera o firewall, baixa o código e cria o `.env`. No fim, ele mostra
 o **endereço do sistema**, algo como `https://notas.129-146-10-20.sslip.io`.
