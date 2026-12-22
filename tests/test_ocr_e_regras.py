@@ -375,3 +375,15 @@ def test_nome_no_quadro_do_emitente_e_protocolo_em_dados_da_nfe():
     import re
     texto = "Dados da NF-e VENDAS 135264190071903 05//1/20/26 11:11:56 Inscrição"
     assert re.search(r"(?<!\d)(\d{15})\s*-?\s*[\d/]{8,12}\s+\d{2}:\d{2}", texto).group(1) == "135264190071903"
+
+
+def test_duplicatas_com_datas_numa_linha_e_valores_na_de_baixo():
+    linhas = _linhas(
+        "FATURA/DUPLICATA",
+        "18/01/2027 19/02/2027 22/03/2027",
+        "3.896,66 3.896,67 3.896,67",
+        "CÁLCULO DO IMPOSTO",
+    )
+    dups = danfe_pdf._duplicatas(linhas)
+    assert [d["vencimento"] for d in dups] == ["2027-01-18", "2027-02-19", "2027-03-22"]
+    assert [d["valor"] for d in dups] == [3896.66, 3896.67, 3896.67]

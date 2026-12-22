@@ -537,6 +537,18 @@ def _duplicatas(linhas: list[Linha], ocr_: bool = False) -> list[dict]:
             valor = int(bruto) / 100
         if venc:
             dups.append({"numero": (m.group(1) or "").strip(), "vencimento": venc[:10], "valor": valor})
+
+    # Outro layout: uma linha só com as datas e, embaixo, uma linha só com os valores
+    # ("18/01/2027 19/02/2027 22/03/2027" / "3.896,66 3.896,67 3.896,67"): junta na ordem.
+    for a, b in zip(bloco, bloco[1:]):
+        datas = RE_DATA.findall(a.texto)
+        valores = RE_VALOR_TXT.findall(b.texto)
+        if (len(datas) >= 2 and len(datas) == len(valores) > len(dups)
+                and not re.search(r"[A-Za-z]{3,}", a.texto + b.texto)):
+            dups = [
+                {"numero": f"{i:03d}", "vencimento": f"{d[2]}-{d[1]}-{d[0]}", "valor": numero_br(v)}
+                for i, (d, v) in enumerate(zip(datas, valores), 1)
+            ]
     return dups
 
 
